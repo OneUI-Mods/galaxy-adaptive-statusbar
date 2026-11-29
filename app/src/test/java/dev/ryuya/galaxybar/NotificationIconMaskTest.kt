@@ -17,6 +17,18 @@ class NotificationIconMaskTest {
         assertFalse(NotificationIconMask.needsReplacement(IntArray(1024) { -1 }))
     }
 
+    @Test fun monochromePreservesTransparencyAndVisibleToneDifferences() {
+        val pixels = intArrayOf(0x00000000, 0xff000000.toInt(), 0xff808080.toInt(), 0xffffffff.toInt(),
+            0x80ffffff.toInt())
+        NotificationIconMask.monochrome(pixels)
+        assertEquals(0, pixels[0] ushr 24)
+        assertEquals(0, pixels[1] ushr 24)
+        assertTrue(pixels[2] ushr 24 in 100..160)
+        assertEquals(255, pixels[3] ushr 24)
+        assertEquals(128, pixels[4] ushr 24)
+        assertTrue(pixels.all { it and 0xffffff == 0xffffff })
+    }
+
     @Test fun shortAcronymsAndLocalLabelsGiveReadableGlyphs() {
         assertEquals("NTE", NotificationIconMask.glyph("NTE: Neverness"))
         assertEquals("連", NotificationIconMask.glyph("連絡先"))

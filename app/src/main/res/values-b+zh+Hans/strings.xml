@@ -100,4 +100,7 @@
   <string name="color_grouping_auto">自动</string>
     <string name="start_on_boot">设备启动时自动启动</string>
     <string name="start_on_boot_detail">首次解锁后准备设置。关闭后，仍可在打开受支持的应用时读取设置。</string>
+  <string name="notification_icon_style">通知图标修正</string>
+  <string name="notification_icon_letters">应用名称字母</string>
+  <string name="notification_icon_monochrome">单色应用图标</string>
 </resources>

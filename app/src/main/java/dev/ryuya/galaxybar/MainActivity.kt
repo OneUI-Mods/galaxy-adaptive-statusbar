@@ -190,6 +190,19 @@ class MainActivity : AppCompatActivity() {
         )
         toggle(targets, getString(R.string.clock), "clock", true)
         toggle(targets, getString(R.string.notifications), "notifications", true)
+        dropdown(
+            targets,
+            getString(R.string.notification_icon_style),
+            arrayOf(
+                getString(R.string.notification_icon_letters),
+                getString(R.string.notification_icon_monochrome),
+            ),
+            NotificationIconStyle.fromPreference(prefs!!.getString(NotificationIconStyle.KEY, null)).ordinal,
+            MainActivity.Selection { index ->
+                prefs!!.edit().putString(NotificationIconStyle.KEY, NotificationIconStyle.entries[index].preference).apply()
+            },
+            R.id.notification_icon_style,
+        )
         toggle(targets, getString(R.string.signals), "signals", true)
         toggle(targets, getString(R.string.battery), "battery", true)
         text(

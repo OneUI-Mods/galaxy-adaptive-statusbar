@@ -76,6 +76,10 @@ class ConfigProvider : ContentProvider() {
                 ColorGrouping.KEY,
                 ColorGrouping.fromPreference(p.getString(ColorGrouping.KEY, null)).preference,
             )
+            b.putString(
+                NotificationIconStyle.KEY,
+                NotificationIconStyle.fromPreference(p.getString(NotificationIconStyle.KEY, null)).preference,
+            )
             b.putString("algorithm", p.getString("algorithm", "robust"))
             b.putDouble("hysteresis", p.getFloat("hysteresis", .15f).toDouble())
             b.putString("guard_reset_token", p.getString("guard_reset_token", ""))

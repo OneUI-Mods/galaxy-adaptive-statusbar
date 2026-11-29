@@ -8,6 +8,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Rect
 import android.graphics.Typeface
+import android.graphics.Bitmap.Config
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.Icon
@@ -46,14 +47,16 @@ internal object NotificationIconRepair {
         val height: Int,
         val density: Int,
         val locale: String,
+        val style: NotificationIconStyle,
     )
 
     private class Decision(val mask: Bitmap?)
-    private class Glyph(resources: Resources, bitmap: Bitmap) : BitmapDrawable(resources, bitmap)
+    private class ReplacementDrawable(resources: Resources, bitmap: Bitmap) : BitmapDrawable(resources, bitmap)
 
     private val cache = LruCache<Key, Decision>(48)
     private val repaired = Collections.synchronizedMap(WeakHashMap<ImageView, Unit>())
     private var contract: Contract? = null
+    @Volatile private var mode = NotificationIconStyle.LETTERS
 
     fun install(loader: ClassLoader?) {
         try {
@@ -78,7 +81,7 @@ internal object NotificationIconRepair {
                     val app = launcherIcon(view, icon, fields) ?: return
                     val mask = mask(view, app, result) ?: return
                     repaired[view] = Unit
-                    param.setResult(Glyph(view.resources, mask))
+                    param.setResult(ReplacementDrawable(view.resources, mask))
                 }
             })
             contract = fields
@@ -105,30 +108,42 @@ internal object NotificationIconRepair {
         val height = drawable.intrinsicHeight
         if (width !in 12..160 || height !in 12..160 || width * 5 !in (height * 4)..(height * 6))
             return null
+        val style = mode
         val key = Key(
             app.sourceDir, app.icon, width, height, resources.displayMetrics.densityDpi,
-            resources.configuration.locales.toLanguageTags(),
+            resources.configuration.locales.toLanguageTags(), style,
         )
         cache.get(key)?.let { return it.mask }
-        val result = if (looksOpaque(drawable)) {
-            val label = runCatching { app.loadLabel(view.context.packageManager) }.getOrNull()
-                ?: app.packageName.substringAfterLast('.')
-            NotificationIconMask.glyph(label)?.let { drawGlyph(resources, it, width, height) }
+        val side = NotificationIconMask.SAMPLE_SIZE
+        val result = if (NotificationIconMask.needsReplacement(pixels(drawable, side, side))) {
+            when (style) {
+                NotificationIconStyle.LETTERS -> {
+                    val label = runCatching { app.loadLabel(view.context.packageManager) }.getOrNull()
+                        ?: app.packageName.substringAfterLast('.')
+                    NotificationIconMask.glyph(label)?.let { drawGlyph(resources, it, width, height) }
+                }
+                NotificationIconStyle.MONOCHROME -> {
+                    val artwork = pixels(drawable, width, height)
+                    NotificationIconMask.monochrome(artwork)
+                    Bitmap.createBitmap(artwork, width, height, Config.ARGB_8888).apply {
+                        density = resources.displayMetrics.densityDpi
+                    }
+                }
+            }
         } else null
         cache.put(key, Decision(result))
         return result
     }
 
-    private fun looksOpaque(drawable: Drawable): Boolean {
-        val side = NotificationIconMask.SAMPLE_SIZE
-        val bitmap = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
+    private fun pixels(drawable: Drawable, width: Int, height: Int): IntArray {
+        val bitmap = Bitmap.createBitmap(width, height, Config.ARGB_8888)
         val bounds = Rect(drawable.bounds)
         return try {
-            drawable.setBounds(0, 0, side, side)
+            drawable.setBounds(0, 0, width, height)
             drawable.draw(Canvas(bitmap))
-            val pixels = IntArray(side * side)
-            bitmap.getPixels(pixels, 0, side, 0, 0, side, side)
-            NotificationIconMask.needsReplacement(pixels)
+            IntArray(width * height).also {
+                bitmap.getPixels(it, 0, width, 0, 0, width, height)
+            }
         } finally {
             drawable.bounds = bounds
             bitmap.recycle()
@@ -166,15 +181,23 @@ internal object NotificationIconRepair {
         runCatching { WindowInspector.getGlobalWindowViews().forEach(::visit) }.onFailure(Hooks::log)
     }
 
+    fun configure(style: NotificationIconStyle) {
+        if (mode == style) return
+        mode = style
+        contract?.let(::refreshRepaired)
+    }
+
+    private fun refreshRepaired(fields: Contract) {
+        val views = synchronized(repaired) { repaired.keys.toList() }
+        for (view in views) {
+            if (view.drawable is ReplacementDrawable) runCatching { fields.refresh.invoke(view, false) }
+        }
+    }
+
     fun reset() {
         val fields = contract
         contract = null
-        if (fields != null) {
-            val views = synchronized(repaired) { repaired.keys.toList() }
-            for (view in views) {
-                if (view.drawable is Glyph) runCatching { fields.refresh.invoke(view, false) }
-            }
-        }
+        if (fields != null) refreshRepaired(fields)
         repaired.clear()
         cache.evictAll()
     }

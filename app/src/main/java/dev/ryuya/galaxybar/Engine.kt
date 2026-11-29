@@ -493,6 +493,7 @@ class Engine(root: View) {
             pendingTargetReset = false
         }
         val enabled = fresh.getBoolean("enabled")
+        NotificationIconRepair.configure(NotificationIconStyle.fromPreference(fresh.getString(NotificationIconStyle.KEY)))
         if (enabled != wasEnabled) {
             epoch++
             restore()

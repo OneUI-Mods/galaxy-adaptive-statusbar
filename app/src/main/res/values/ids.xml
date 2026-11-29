@@ -11,4 +11,5 @@
   <item type="id" name="network_speed_spacing_slider" />
   <item type="id" name="network_speed_spacing_value" />
   <item type="id" name="color_grouping" />
+  <item type="id" name="notification_icon_style" />
 </resources>
