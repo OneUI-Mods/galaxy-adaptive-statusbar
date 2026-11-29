@@ -33,6 +33,20 @@ open class HookCompatibilityTest {
     }
 
     @Test
+    fun bzjcUsesTheReviewedAndroid17Profile() {
+        assertTrue(
+            HookCompatibility.supports(37, "samsung", "SM-S948Q", "m3q", Android17Hooks.BZJC_BUILD)
+        )
+    }
+
+    @Test
+    fun anotherBuildIsEligibleForReloadValidationWithoutEnablingBarHooks() {
+        assertTrue(Android17Hooks.isCandidate(37, "Samsung", "SM-S948Q", "m3q"))
+        assertFalse(Android17Hooks.isCandidate(37, "Samsung", "SM-S948Q", "other"))
+        assertFalse(HookCompatibility.supports(37, "Samsung", "SM-S948Q", "m3q", "other-firmware"))
+    }
+
+    @Test
     open fun android17AdmissionRejectsOtherHardwareAndBuilds() {
         assertFalse(
             HookCompatibility.supports(37, "other", "SM-S948Q", "m3q", Android17Hooks.BUILD)

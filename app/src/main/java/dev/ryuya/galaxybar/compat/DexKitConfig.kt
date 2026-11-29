@@ -6,7 +6,7 @@ internal object DexKitConfig {
     val MODULE_VERSION
         get() = dev.ryuya.galaxybar.BuildConfig.VERSION_CODE
 
-    const val PROFILE_HASH = "5fd3456080562203df097c8517938918de46864e063f8f19dded32dfb14b19ad"
+    const val PROFILE_HASH = "72dcca6170ff52289ad8363bf0a51a8cdb712f9f11d7ea5e69edf19f541a6bef"
     val FEATURE_PREFIXES = setOf<String>()
     val TARGETS = setOf("com.android.systemui", "com.sec.android.app.launcher")
     val HOSTS = setOf("com.sec.android.app.launcher", "com.android.systemui")

@@ -57,8 +57,7 @@ class HookEntry : XposedModule() {
                 return@handOff true
             }
             if (engine?.readyForHotReload() == false ||
-                protection?.readyForHotReload() == false ||
-                !ReloadSession.readyForHotReload()
+                protection?.readyForHotReload() == false
             ) return@handOff false
             if (!Hooks.stopDispatch {
                     param.setSavedInstanceState(arrayOf(context, loader, WeakReference(engine?.liveRoot())))
@@ -83,6 +82,9 @@ class HookEntry : XposedModule() {
         reconnectState = state
         check(MainThreadReload.run(main) {
             check(DexSymbols.canInstallNow(context)) { "SystemUI discovery is still preparing" }
+            check(HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)) {
+                "SystemUI binding proof is unavailable"
+            }
             check(installSystemUi(context, loader, root?.takeIf(View::isAttachedToWindow))) {
                 "Adaptive Bar startup protection is active"
             }
@@ -125,6 +127,9 @@ class HookEntry : XposedModule() {
         check(context.packageName == LAUNCHER)
         onModuleLoaded(param)
         check(MainThreadReload.run(main) {
+            check(HookCompatibility.isCurrentSupported() ||
+                (DexSymbols.canInstallNow(context) && DexSymbols.provenTarget(loader))
+            ) { "Launcher binding proof is unavailable" }
             check(installLauncher(context, loader, Pair(wanted, endpoint))) {
                 "Launcher startup protection is active"
             }
@@ -139,8 +144,11 @@ class HookEntry : XposedModule() {
         val launcher: Boolean = packageName == LAUNCHER
         if ((!launcher && packageName != "com.android.systemui") || processName != packageName)
             return
-        // Deliberate allowlist: other firmware requires inspection before enabling hooks.
-        if (!HookCompatibility.isCurrentSupported()) {
+        val canVerifyTargets =
+            Android17Hooks.isCandidate(
+                Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
+            )
+        if (!HookCompatibility.isCurrentSupported() && !canVerifyTargets) {
             Hooks.log("GalaxyBar: unsupported firmware " + Build.DISPLAY)
             return
         }
@@ -182,7 +190,11 @@ class HookEntry : XposedModule() {
             if (HookEntry.initialized) return
             HookEntry.initialized = true
             firstUnlock.run(context) {
-                DexSymbols.whenPrepared(context) { installPrepared(context, loader) }
+                val reviewed = HookCompatibility.isCurrentSupported()
+                DexSymbols.whenPrepared(context, requireProof = !reviewed) {
+                    if (reviewed || DexSymbols.provenTarget(loader)) installPrepared(context, loader)
+                    else Hooks.log("GalaxyBar: target members could not be verified")
+                }
             }
         }
 
@@ -226,7 +238,6 @@ class HookEntry : XposedModule() {
             if (protection?.allowsHooks() != true) return false
             Hooks.enableRetirement()
             systemLoader = loader
-            ReloadSession.install(context, loader)
             installHooks(loader)
             if (root != null) attachRoot(root)
             systemHost = context
@@ -241,7 +252,6 @@ class HookEntry : XposedModule() {
             engine = null
             disableColors()
             HookRegistry.clear()
-            ReloadSession.reset()
             DexSymbols.detachObserver()
             protection?.retire()
             protection = null
@@ -251,7 +261,6 @@ class HookEntry : XposedModule() {
 
         @JvmStatic
         fun stopHooks(error: Throwable?) {
-            ReloadSession.reset()
             if (HookEntry.engine != null) {
                 try {
                     HookEntry.engine!!.close()
