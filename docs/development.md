@@ -28,6 +28,10 @@ Android SDKのコンパイル対象は37です。JDK・Gradle・依存関係の�
 
 - [探索・保存・更新時の互換性](dexkit-compatibility.md)
 
+## 塗りつぶされる通知アイコンの補正
+
+通知が起動アイコンと同じ画像を使い、単色化すると中身が塗りつぶされる場合に、アプリ名から作った単色の文字アイコンを表示します。SystemUIの描画だけを変更し、元の通知レコードを維持します。既に表示中のアイコンは、配色の有効化時とホット更新時に再描画します。
+
 ## 通知のオーバーフロードット
 
 `StatusBarIconView`の通知アイコンはImageViewのフィルターで描画色を変更できますが、オーバーフロードットは`onDraw(Canvas)`内で独立した`mDotPaint`を使います。Android 16・17の保存済みSystemUI APKで、`setDecorColor(int)`が`mDecorColor`を保存し、`updateDecorColor()`がドットのPaintを更新する経路をそれぞれ確認しています。

@@ -298,6 +298,7 @@ class HookEntry : XposedModule() {
             if (HookEntry.protection != null) HookEntry.protection!!.arm()
             ModernTintAdapter.install(HookEntry.systemLoader)
             NotificationIconTintAdapter.install(HookEntry.systemLoader)
+            NotificationIconRepair.install(HookEntry.systemLoader)
             NetworkSpeedTintAdapter.install(HookEntry.systemLoader)
             PrivacySlide.install(HookEntry.systemLoader)
             ChargingMotion.install(HookEntry.systemLoader)
@@ -336,6 +337,7 @@ class HookEntry : XposedModule() {
                 Drawable::class.java,
                 tintChange,
             )
+            NotificationIconRepair.refreshVisible()
             Hooks.log("GalaxyBar: color hooks enabled count=" + HookRegistry.colorCount())
         }
 
@@ -345,6 +347,7 @@ class HookEntry : XposedModule() {
             PrivacySlide.reset()
             ChargingMotion.reset()
             HookRegistry.clearColors()
+            NotificationIconRepair.reset()
             NotificationIconTintAdapter.reset()
             ModernTintAdapter.reset()
             NetworkSpeedTintAdapter.reset()
