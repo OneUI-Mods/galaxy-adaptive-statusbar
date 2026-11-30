@@ -142,10 +142,8 @@ class HookEntry : XposedModule() {
         val launcher: Boolean = packageName == LAUNCHER
         if ((!launcher && packageName != "com.android.systemui") || processName != packageName)
             return
-        val canVerifyTargets =
-            Android17Hooks.isCandidate(
-                Build.VERSION.SDK_INT, Build.MANUFACTURER,
-            )
+        val canVerifyTargets = Build.VERSION.SDK_INT in 36..37 &&
+            Build.MANUFACTURER.equals("samsung", ignoreCase = true)
         if (!HookCompatibility.isCurrentSupported() && !canVerifyTargets) {
             Hooks.log("GalaxyBar: unsupported firmware " + Build.DISPLAY)
             return

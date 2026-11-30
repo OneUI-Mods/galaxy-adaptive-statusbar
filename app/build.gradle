@@ -11,7 +11,7 @@ android {
 
     defaultConfig {
         applicationId 'dev.ryuya.galaxybar'
-        minSdk 37
+        minSdk 36
         targetSdk 37
         versionCode 75
         versionName '0.7.28'
