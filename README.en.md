@@ -28,7 +28,7 @@ Hook initialization that needs settings or cached discovery results waits for th
 
 ## Requirements
 
-Physical-device coverage is Galaxy S26 Ultra (SM-S948Q), Android 17 / One UI 9 (BZI9). A supported root environment and Vector with libxposed API 102 are required. Unverified paths are not applied on other devices, firmware, or launcher versions.
+Physical-device coverage is Galaxy S26 Ultra (SM-S948Q), Android 17 / One UI 9 (BZI9). A supported root environment and Vector with libxposed API 102 are required. On other Galaxy builds, SystemUI and One UI Home are enabled independently when their required class and member signatures match.
 
 ## Installation and updates
 

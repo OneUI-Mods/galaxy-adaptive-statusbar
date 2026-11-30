@@ -82,9 +82,7 @@ class HookEntry : XposedModule() {
         reconnectState = state
         check(MainThreadReload.run(main) {
             check(DexSymbols.canInstallNow(context)) { "SystemUI discovery is still preparing" }
-            check(HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)) {
-                "SystemUI binding proof is unavailable"
-            }
+            check(canInstallSystemUi(loader)) { "SystemUI binding proof is unavailable" }
             check(installSystemUi(context, loader, root?.takeIf(View::isAttachedToWindow))) {
                 "Adaptive Bar startup protection is active"
             }
@@ -146,7 +144,7 @@ class HookEntry : XposedModule() {
             return
         val canVerifyTargets =
             Android17Hooks.isCandidate(
-                Build.VERSION.SDK_INT, Build.MANUFACTURER, Build.MODEL, Build.DEVICE,
+                Build.VERSION.SDK_INT, Build.MANUFACTURER,
             )
         if (!HookCompatibility.isCurrentSupported() && !canVerifyTargets) {
             Hooks.log("GalaxyBar: unsupported firmware " + Build.DISPLAY)
@@ -192,11 +190,27 @@ class HookEntry : XposedModule() {
             firstUnlock.run(context) {
                 val reviewed = HookCompatibility.isCurrentSupported()
                 DexSymbols.whenPrepared(context, requireProof = !reviewed) {
-                    if (reviewed || DexSymbols.provenTarget(loader)) installPrepared(context, loader)
+                    val supported = if (context.packageName == LAUNCHER) {
+                        reviewed || DexSymbols.provenTarget(loader)
+                    } else {
+                        canInstallSystemUi(loader)
+                    }
+                    if (supported) installPrepared(context, loader)
                     else Hooks.log("GalaxyBar: target members could not be verified")
                 }
             }
         }
+
+        private const val CLOCK = "com.android.systemui.statusbar.policy.QSClockIndicatorView"
+        private const val NETWORK_SPEED = "com.android.systemui.statusbar.policy.NetspeedView"
+        private const val NOTIFICATION_ICON = "com.android.systemui.statusbar.StatusBarIconView"
+
+        private fun fullSystemUiContract(loader: ClassLoader?) =
+            HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)
+
+        private fun canInstallSystemUi(loader: ClassLoader?) =
+            fullSystemUiContract(loader) || (DexSymbols.provesOwner(loader, CLOCK) &&
+                (DexSymbols.provesOwner(loader, NETWORK_SPEED) || DexSymbols.provesOwner(loader, NOTIFICATION_ICON)))
 
         private fun installPrepared(context: Context, loader: ClassLoader?) {
             if (context.packageName == LAUNCHER) {
@@ -276,12 +290,16 @@ class HookEntry : XposedModule() {
         @JvmStatic
         @Throws(Throwable::class)
         private fun installHooks(loader: ClassLoader?) {
-            NativeBatteryView.installObservation(loader)
-            val clock =
-                Reflect.findClass(
-                    "com.android.systemui.statusbar.policy.QSClockIndicatorView",
-                    loader,
-                )
+            if (fullSystemUiContract(loader)) NativeBatteryView.installObservation(loader)
+            val clock = Reflect.findClass(CLOCK, loader)
+            check(View::class.java.isAssignableFrom(clock))
+            val layout = clock.getDeclaredMethod("onLayout", Boolean::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType, Int::class.javaPrimitiveType)
+            val attached = clock.getDeclaredMethod("onAttachedToWindow")
+            check(layout.returnType == Void.TYPE && attached.returnType == Void.TYPE &&
+                !java.lang.reflect.Modifier.isStatic(layout.modifiers) &&
+                !java.lang.reflect.Modifier.isStatic(attached.modifiers))
             HookRegistry.lifecycle(
                 clock,
                 "onLayout",
@@ -305,6 +323,17 @@ class HookEntry : XposedModule() {
         fun enableColors() {
             if (HookRegistry.colorCount() != 0) return
             if (HookEntry.protection != null) HookEntry.protection!!.arm()
+            val loader = systemLoader
+            if (!fullSystemUiContract(loader)) {
+                if (DexSymbols.provesOwner(loader, NOTIFICATION_ICON)) {
+                    NotificationIconRepair.install(loader)
+                    NotificationIconRepair.refreshVisible()
+                }
+                if (DexSymbols.provesOwner(loader, NETWORK_SPEED)) {
+                    NetworkSpeedTintAdapter.install(loader)
+                }
+                return
+            }
             ModernTintAdapter.install(HookEntry.systemLoader)
             NotificationIconTintAdapter.install(HookEntry.systemLoader)
             NotificationIconRepair.install(HookEntry.systemLoader)

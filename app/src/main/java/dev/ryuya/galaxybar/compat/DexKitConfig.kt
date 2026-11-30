@@ -1,7 +1,7 @@
 package dev.ryuya.galaxybar.compat
 
 internal object DexKitConfig {
-    const val SCHEMA = 2
+    const val SCHEMA = 3
     const val MODULE_ID = "dev.ryuya.galaxybar"
     val MODULE_VERSION
         get() = dev.ryuya.galaxybar.BuildConfig.VERSION_CODE

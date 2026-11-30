@@ -42,13 +42,27 @@ object DexKitEngine {
                 val seed = seeds.getJSONObject(index)
                 matchesNamedClass(seed, namedClasses[seed.getString("name")])
             })
+            val independentlyNamedOwners = if (exact) emptySet() else {
+                (0 until seeds.length()).mapNotNull { index ->
+                    val seed = seeds.getJSONObject(index)
+                    val name = seed.getString("name")
+                    val members = seed.getJSONArray("methods").length() + seed.getJSONArray("fields").length()
+                    name.takeIf {
+                        members >= 2 && name.startsWith("com.android.systemui.") &&
+                            stableName(name.substringAfterLast('.').substringBefore('$')) &&
+                            matchesNamedClass(seed, namedClasses[name])
+                    }
+                }.toSet()
+            }
             val classes = linkedMapOf<String, ClassData?>()
             for (i in 0 until seeds.length()) {
                 val seed = seeds.getJSONObject(i)
                 val original = seed.getString("name")
                 val anchors = seed.strings("anchors")
                 val found =
-                    if (exact) namedClasses[original] ?: bridge.getClassData(original)
+                    if (exact || original in independentlyNamedOwners) {
+                        namedClasses[original] ?: bridge.getClassData(original)
+                    }
                     else if (anchors.size >= 2) {
                         bridge.findClass { matcher { usingStrings(anchors) } }.singleOrNull()
                     } else null
@@ -183,7 +197,7 @@ object DexKitEngine {
                                     Modifier.isStatic(candidate.modifiers) ==
                                         method.getBoolean("static") &&
                                     when {
-                                        exact -> candidate.name == oldName
+                                        exact || original in independentlyNamedOwners -> candidate.name == oldName
                                         anchors.isNotEmpty() ->
                                             candidate.usingStrings.containsAll(anchors)
                                         stableName(oldName) -> candidate.name == oldName
@@ -203,7 +217,8 @@ object DexKitEngine {
             }
             for (i in 0 until seeds.length()) {
                 val seed = seeds.getJSONObject(i)
-                val found = classes[seed.getString("name")]
+                val original = seed.getString("name")
+                val found = classes[original]
                 val fields = seed.getJSONArray("fields")
                 for (j in 0 until fields.length()) {
                     val field = fields.getJSONObject(j)
@@ -221,7 +236,9 @@ object DexKitEngine {
                                 candidate.typeName == type &&
                                     Modifier.isStatic(candidate.modifiers) ==
                                         field.getBoolean("static") &&
-                                    if (exact || stableName(oldName)) candidate.name == oldName
+                                    if (exact || original in independentlyNamedOwners || stableName(oldName)) {
+                                        candidate.name == oldName
+                                    }
                                     else
                                         (readers.isNotEmpty() || writers.isNotEmpty()) &&
                                             candidate.readers

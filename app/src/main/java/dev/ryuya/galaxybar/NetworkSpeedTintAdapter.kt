@@ -74,12 +74,13 @@ object NetworkSpeedTintAdapter {
     fun install(loader: ClassLoader?) {
         if (Build.VERSION.SDK_INT != 37) return
         val owner = Reflect.findClass(NetworkSpeedTintAdapter.OWNER, loader)
-        owner!!.compatibleDeclaredMethod(
+        val darkChanged = owner!!.compatibleDeclaredMethod(
             "onDarkChanged",
             ArrayList::class.java,
             Float::class.javaPrimitiveType,
             Int::class.javaPrimitiveType,
         )
+        check(darkChanged.returnType == Void.TYPE && !java.lang.reflect.Modifier.isStatic(darkChanged.modifiers))
         if (
             !TextView::class
                 .java

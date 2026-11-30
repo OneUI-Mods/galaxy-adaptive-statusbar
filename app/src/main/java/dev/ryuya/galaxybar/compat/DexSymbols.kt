@@ -94,6 +94,14 @@ object DexSymbols {
         return data.isNotEmpty() && data.values.all { it != null }
     }
 
+    fun provesOwner(loader: ClassLoader?, owner: String): Boolean {
+        if (!prepared) return false
+        val bindings = group(loader)?.bindings ?: return false
+        if (bindings["C:$owner"] == null) return false
+        val members = bindings.filterKeys { it.startsWith("M:$owner#") || it.startsWith("F:$owner#") }
+        return members.isNotEmpty() && members.values.all { it != null }
+    }
+
     private val owners = WeakHashMap<ClassLoader, Pair<Long, Group?>>()
 
     fun configure(context: Context) {

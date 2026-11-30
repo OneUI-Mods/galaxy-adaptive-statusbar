@@ -28,7 +28,7 @@ Galaxyのステータスバーを、背景に合わせて読みやすくするVe
 
 ## 対応環境
 
-実機確認の対象はGalaxy S26 Ultra（SM-S948Q）のAndroid 17 / One UI 9（BZI9）です。対応するroot環境とlibxposed API 102対応Vectorが必要です。別の端末・ファームウェア・ホームのバージョンでは、未確認の処理を適用しません。
+実機確認の対象はGalaxy S26 Ultra（SM-S948Q）のAndroid 17 / One UI 9（BZI9）です。対応するroot環境とlibxposed API 102対応Vectorが必要です。ほかのGalaxyでも、SystemUI・ホームで必要なクラス、メソッド、フィールドを確認できた側にフックを適用します。
 
 ## 導入・更新
 

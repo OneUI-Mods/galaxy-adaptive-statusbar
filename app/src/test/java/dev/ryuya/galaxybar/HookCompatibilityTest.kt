@@ -41,8 +41,8 @@ open class HookCompatibilityTest {
 
     @Test
     fun anotherBuildIsEligibleForReloadValidationWithoutEnablingBarHooks() {
-        assertTrue(Android17Hooks.isCandidate(37, "Samsung", "SM-S948Q", "m3q"))
-        assertFalse(Android17Hooks.isCandidate(37, "Samsung", "SM-S948Q", "other"))
+        assertTrue(Android17Hooks.isCandidate(37, "Samsung"))
+        assertFalse(Android17Hooks.isCandidate(37, "other"))
         assertFalse(HookCompatibility.supports(37, "Samsung", "SM-S948Q", "m3q", "other-firmware"))
     }
 
