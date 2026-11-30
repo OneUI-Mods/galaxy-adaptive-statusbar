@@ -323,7 +323,9 @@ class HookEntry : XposedModule() {
             if (HookEntry.protection != null) HookEntry.protection!!.arm()
             val loader = systemLoader
             if (!fullSystemUiContract(loader)) {
+                if (ModernTintAdapter.hasBindingContract(loader)) ModernTintAdapter.install(loader)
                 if (DexSymbols.provesOwner(loader, NOTIFICATION_ICON)) {
+                    NotificationIconTintAdapter.install(loader)
                     NotificationIconRepair.install(loader)
                     NotificationIconRepair.refreshVisible()
                 }

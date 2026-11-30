@@ -1,6 +1,6 @@
 # Galaxy Adaptive Bar
 
-Installation requires Android 17 (API 37) or later.
+Installation requires Android 16 (API 36) or later. Galaxy devices running Android 16 use a separate compatibility profile.
 
 [日本語](README.md) · English
 

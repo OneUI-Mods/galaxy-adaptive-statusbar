@@ -1,6 +1,6 @@
 # Galaxy Adaptive Bar
 
-インストールにはAndroid 17（API 37）以降が必要です。
+インストールにはAndroid 16（API 36）以降が必要です。
 
 [日本語](README.md) · [English](README.en.md)
 

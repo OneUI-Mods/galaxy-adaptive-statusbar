@@ -1,9 +1,12 @@
 package dev.ryuya.galaxybar
 
 import android.view.View
+import dev.ryuya.galaxybar.compat.compatibleDeclaredField
+import dev.ryuya.galaxybar.compat.compatibleDeclaredMethod
 import dev.ryuya.galaxybar.hook.HookCallback
 import dev.ryuya.galaxybar.hook.HookCallback.MethodHookParam
 import dev.ryuya.galaxybar.hook.Reflect
+import java.lang.reflect.Modifier
 import java.util.ArrayList
 import java.util.WeakHashMap
 import kotlin.jvm.JvmStatic
@@ -16,6 +19,38 @@ object ModernTintAdapter {
     private var type: Class<*>? = null
     private var dispatcher: Class<*>? = null
     private var dependency: Class<*>? = null
+
+    internal fun hasBindingContract(loader: ClassLoader?): Boolean = runCatching {
+        val view = Reflect.findClass(
+            "com.android.systemui.statusbar.pipeline.shared.ui.view.ModernStatusBarView", loader,
+        ).asSubclass(View::class.java)
+        val dispatcher = Reflect.findClass("com.android.systemui.plugins.DarkIconDispatcher", loader)
+        val receiver = Reflect.findClass("com.android.systemui.plugins.DarkIconDispatcher\$DarkReceiver", loader)
+        val implementation = Reflect.findClass(
+            "com.android.systemui.statusbar.phone.DarkIconDispatcherImpl", loader,
+        ).asSubclass(dispatcher)
+        val dependency = Reflect.findClass("com.android.systemui.Dependency", loader)
+        val int = Int::class.javaPrimitiveType!!
+        check(receiver.isAssignableFrom(view))
+        view.checkMethod("onDarkChangedWithContrast", Void.TYPE, false, ArrayList::class.java, int, int)
+        view.checkMethod("setStaticDrawableColor", Void.TYPE, false, int, int)
+        view.checkMethod("setDecorColor", Void.TYPE, false, int)
+        dispatcher.checkMethod("getTint", int, true, Collection::class.java, View::class.java, int)
+        dispatcher.checkMethod("getInverseTint", int, true, Collection::class.java, View::class.java, int)
+        dependency.checkMethod("getDependencyInner", Any::class.java, false, Any::class.java)
+        val singleton = dependency.compatibleDeclaredField("sDependency")
+        check(singleton.type == dependency && Modifier.isStatic(singleton.modifiers))
+        val receivers = implementation.compatibleDeclaredField("mReceivers")
+        check(Map::class.java.isAssignableFrom(receivers.type) && !Modifier.isStatic(receivers.modifiers))
+        implementation.checkMethod("applyDark", Void.TYPE, false, receiver)
+    }.isSuccess
+
+    private fun Class<*>.checkMethod(
+        name: String, result: Class<*>, static: Boolean, vararg params: Class<*>,
+    ) {
+        val method = compatibleDeclaredMethod(name, *params)
+        check(method.returnType == result && Modifier.isStatic(method.modifiers) == static)
+    }
 
     @JvmStatic
     fun install(loader: ClassLoader?) {
