@@ -1,5 +1,6 @@
 package dev.ryuya.galaxybar.compat
 
+import dev.ryuya.galaxybar.BuildConfig
 import android.content.Context
 import android.database.ContentObserver
 import android.net.Uri
@@ -80,9 +81,9 @@ object DexSymbols {
         action()
     }
 
-    fun canInstallNow(context: Context): Boolean {
-        configure(context)
-        return prepared || reviewedHost
+    fun cancelPendingPreparation() {
+        detachObserver()
+        synchronized(waiting) { waiting.clear() }
     }
 
     /**
@@ -135,7 +136,9 @@ object DexSymbols {
             try {
                 val result =
                     context.contentResolver.call(uri, "bindings", context.packageName, null)
-                if (result?.getBoolean("ready") != true) false
+                if (result?.getInt("moduleVersion") != BuildConfig.VERSION_CODE ||
+                    !result.getBoolean("ready")
+                ) false
                 else {
                     val bytes = result.getByteArray("snapshot") ?: return false
                     val raw = GenerationStore.decode(bytes).bindings

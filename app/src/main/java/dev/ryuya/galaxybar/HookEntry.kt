@@ -75,31 +75,55 @@ class HookEntry : XposedModule() {
         check(param.processName == SYSTEM_UI)
         val state = requireNotNull(param.savedInstanceState as? Array<*>)
         val context = requireNotNull(state.getOrNull(0) as? Context)
-        val loader = requireNotNull(state.getOrNull(1) as? ClassLoader)
         val root = (state.getOrNull(2) as? WeakReference<*>)?.get() as? View
         check(context.packageName == SYSTEM_UI)
-        onModuleLoaded(param)
-        reconnectState = state
-        check(MainThreadReload.run(main) {
-            if (!isLegacyPlatform()) {
-                check(DexSymbols.canInstallNow(context)) { "SystemUI discovery is still preparing" }
-            }
+        reconnectAfterDiscovery(param, context, state) { loader ->
             check(canInstallSystemUi(loader)) { "SystemUI binding proof is unavailable" }
             check(installSystemUi(context, loader, root?.takeIf(View::isAttachedToWindow))) {
                 "Adaptive Bar startup protection is active"
             }
+        }
+    }
+
+    private fun reconnectAfterDiscovery(
+        param: HotReloadedParam,
+        context: Context,
+        state: Array<*>,
+        reconnect: (ClassLoader) -> Unit,
+    ) {
+        onModuleLoaded(param)
+        check(MainThreadReload.run(main) {
+            reconnectState = state
             param.oldHookHandles.forEach { it.unhook() }
-            reconnectState = null
-            Hooks.log("ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} " +
-                "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
+            val restore = restore@{
+                if (reconnectState !== state) return@restore
+                runCatching {
+                    reconnect(context.classLoader)
+                    reconnectState = null
+                    Hooks.log("ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} " +
+                        "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
+                }.onFailure { error ->
+                    Hooks.log("Adaptive Bar hot reload failed in ${context.packageName}: $error")
+                }
+                Unit
+            }
+            if (isLegacyPlatform()) restore()
+            else DexSymbols.whenPrepared(context, requireProof = true, action = restore)
             true
-        }) { "SystemUI main thread was unavailable" }
+        }) { "Adaptive Bar host main thread was unavailable" }
     }
 
     private fun retireLauncher(param: HotReloadingParam): Boolean =
         MainThreadReload.run(main) {
-            val motion = launcherMotion ?: return@run false
-            val context = launcherHost ?: return@run false
+            val motion = launcherMotion
+            val context = launcherHost
+            if (motion == null || context == null) {
+                val pending = reconnectState ?: return@run false
+                param.setSavedInstanceState(pending)
+                DexSymbols.cancelPendingPreparation()
+                reconnectState = null
+                return@run true
+            }
             val loader = launcherLoader ?: return@run false
             if (!motion.readyForHotReload() || protection?.readyForHotReload() != true) {
                 return@run false
@@ -112,7 +136,7 @@ class HookEntry : XposedModule() {
             launcherMotion = null
             launcherHost = null
             launcherLoader = null
-            DexSymbols.detachObserver()
+            DexSymbols.cancelPendingPreparation()
             protection?.retire()
             protection = null
             true
@@ -121,23 +145,17 @@ class HookEntry : XposedModule() {
     private fun reloadLauncher(param: HotReloadedParam) {
         val state = requireNotNull(param.savedInstanceState as? Array<*>)
         val context = requireNotNull(state.getOrNull(0) as? Context)
-        val loader = requireNotNull(state.getOrNull(1) as? ClassLoader)
         val wanted = requireNotNull(state.getOrNull(2) as? Boolean)
         val endpoint = state.getOrNull(3) as? IBinder
         check(context.packageName == LAUNCHER)
-        onModuleLoaded(param)
-        check(MainThreadReload.run(main) {
-            check(HookCompatibility.isCurrentSupported() ||
-                (DexSymbols.canInstallNow(context) && DexSymbols.provenTarget(loader))
-            ) { "Launcher binding proof is unavailable" }
+        reconnectAfterDiscovery(param, context, state) { loader ->
+            check(HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)) {
+                "Launcher binding proof is unavailable"
+            }
             check(installLauncher(context, loader, Pair(wanted, endpoint))) {
                 "Launcher startup protection is active"
             }
-            param.oldHookHandles.forEach { it.unhook() }
-            Hooks.log("ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} " +
-                "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
-            true
-        }) { "Launcher main thread was unavailable" }
+        }
     }
 
     private fun loadPackage(packageName: String, classLoader: ClassLoader?) {
@@ -285,7 +303,7 @@ class HookEntry : XposedModule() {
             engine = null
             disableColors()
             HookRegistry.clear()
-            DexSymbols.detachObserver()
+            DexSymbols.cancelPendingPreparation()
             protection?.retire()
             protection = null
             systemHost = null
