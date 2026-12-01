@@ -121,7 +121,7 @@ class LayerCapture : AutoCloseable {
         display = -1
     }
 
-    private class ShotAccess(val type: Class<*>) {
+    internal class ShotAccess(val type: Class<*>) {
         private val getHardwareBuffer = type.compatibleMethod("getHardwareBuffer")
         private val containsSecureLayers = type.compatibleMethod("containsSecureLayers")
         private val asBitmap = type.compatibleMethod("asBitmap")
