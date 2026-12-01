@@ -1,6 +1,6 @@
 # Galaxy Adaptive Bar
 
-インストールにはAndroid 16（API 36）以降が必要です。
+インストールにはAndroid 15（API 35）以降が必要です。
 
 [日本語](README.md) · [English](README.en.md)
 
@@ -27,6 +27,8 @@ Galaxyのステータスバーを、背景に合わせて読みやすくするVe
 - Material 3の設定画面と、検索可能なライセンス一覧。
 
 ## 対応環境
+
+Android 15 / One UI 7では、純正SystemUIの通知アイコン修正（文字・モノクロ）を利用できます。背景に合わせた配色とホームの連動はAndroid 16以降が対象です。
 
 実機確認の対象はGalaxy S26 Ultra（SM-S948Q）のAndroid 17 / One UI 9（BZI9）です。対応するroot環境とlibxposed API 102対応Vectorが必要です。ほかのGalaxyでも、SystemUI・ホームで必要なクラス、メソッド、フィールドを確認できた側にフックを適用します。
 

@@ -1,6 +1,6 @@
 # Galaxy Adaptive Bar
 
-Installation requires Android 16 (API 36) or later. Galaxy devices running Android 16 use a separate compatibility profile.
+Installation requires Android 15 (API 35) or later. Galaxy devices running Android 16 use a separate compatibility profile.
 
 [日本語](README.md) · English
 
@@ -61,7 +61,9 @@ Enable **Keep the status bar visible during charging animation** under **Adjustm
 
 Handling of certain whitespace and empty strings in per-character color analysis and saved-data reading has been restored to the previous behavior.
 
-## Compatibility after updates
+## Compatibility
+
+Android 15 / One UI 7 supports notification icon repair (letters or monochrome) in SystemUI. Adaptive colors and launcher integration require Android 16 or later. after updates
 
 After a target-app update, open this module once to finish preparation, then reopen the target app. Discovery results are stored in each module's own app data and are not rescanned when nothing changes. No other OneUI Mods app is required. Features stop applying when a unique compatible target cannot be confirmed. Compatibility with every future OS or app update is not guaranteed.
 

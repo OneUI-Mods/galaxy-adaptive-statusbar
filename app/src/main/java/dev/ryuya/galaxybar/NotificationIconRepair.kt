@@ -26,6 +26,7 @@ import dev.ryuya.galaxybar.hook.Hooks
 import dev.ryuya.galaxybar.hook.Reflect
 import java.lang.reflect.Field
 import java.lang.reflect.Method
+import java.lang.reflect.Modifier
 import java.util.Collections
 import java.util.WeakHashMap
 
@@ -58,22 +59,29 @@ internal object NotificationIconRepair {
     private var contract: Contract? = null
     @Volatile private var mode = NotificationIconStyle.LETTERS
 
-    fun install(loader: ClassLoader?) {
-        try {
-            val owner = Reflect.findClass(OWNER, loader)
-            check(ImageView::class.java.isAssignableFrom(owner))
-            val bound = owner.compatibleDeclaredField("mIcon").apply { isAccessible = true }
-            val notification = owner.compatibleDeclaredField("mNotification").apply { isAccessible = true }
-            val small = bound.type.getDeclaredField("icon").apply { isAccessible = true }
-            val refresh = owner.compatibleDeclaredMethod("updateDrawable", Boolean::class.javaPrimitiveType)
-                .apply { isAccessible = true }
-            check(notification.type == StatusBarNotification::class.java)
-            check(small.type == Icon::class.java && refresh.returnType == Boolean::class.javaPrimitiveType)
-            check(Drawable::class.java.isAssignableFrom(
-                owner.compatibleDeclaredMethod("getIcon", bound.type).returnType,
-            ))
-            val fields = Contract(owner, notification, bound, small, refresh)
-            HookRegistry.hook(owner, "getIcon", bound.type, object : HookCallback() {
+    fun supports(loader: ClassLoader) = runCatching { resolve(loader) }.isSuccess
+
+    private fun resolve(loader: ClassLoader?): Contract {
+        val owner = Reflect.findClass(OWNER, loader)
+        check(ImageView::class.java.isAssignableFrom(owner))
+        val bound = owner.compatibleDeclaredField("mIcon").apply { isAccessible = true }
+        val notification = owner.compatibleDeclaredField("mNotification").apply { isAccessible = true }
+        val small = bound.type.getDeclaredField("icon").apply { isAccessible = true }
+        val refresh = owner.compatibleDeclaredMethod("updateDrawable", Boolean::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+        val drawable = owner.compatibleDeclaredMethod("getIcon", bound.type)
+        check(notification.type == StatusBarNotification::class.java)
+        check(bound.type.name == "com.android.internal.statusbar.StatusBarIcon")
+        check(small.type == Icon::class.java && refresh.returnType == Boolean::class.javaPrimitiveType)
+        check(Drawable::class.java.isAssignableFrom(drawable.returnType))
+        check(listOf(bound, notification, small, refresh, drawable).none { Modifier.isStatic(it.modifiers) })
+        return Contract(owner, notification, bound, small, refresh)
+    }
+
+    fun install(loader: ClassLoader?): Boolean {
+        return try {
+            val fields = resolve(loader)
+            HookRegistry.hook(fields.view, "getIcon", fields.boundIcon.type, object : HookCallback() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     val view = param.thisObject as? ImageView ?: return
                     val result = param.getResult() as? Drawable ?: return
@@ -85,8 +93,10 @@ internal object NotificationIconRepair {
                 }
             })
             contract = fields
+            true
         } catch (failure: Exception) {
             Hooks.log("GalaxyBar: notification icon repair unavailable: " + failure.javaClass.simpleName)
+            false
         }
     }
 

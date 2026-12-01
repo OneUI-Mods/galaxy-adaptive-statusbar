@@ -103,4 +103,5 @@
   <string name="notification_icon_style">알림 아이콘 보정</string>
   <string name="notification_icon_letters">앱 이름 글자</string>
   <string name="notification_icon_monochrome">흑백 앱 아이콘</string>
+    <string name="one_ui_7_notification_note">One UI 7에서는 알림 아이콘을 수정할 수 있습니다. Vector에서 SystemUI에 모듈을 활성화하세요.</string>
 </resources>

@@ -103,4 +103,5 @@
   <string name="notification_icon_style">通知アイコンの補正</string>
   <string name="notification_icon_letters">アプリ名の文字</string>
   <string name="notification_icon_monochrome">アプリアイコンをモノクロ表示</string>
+    <string name="one_ui_7_notification_note">One UI 7では通知アイコンを修正できます。VectorでSystemUIにモジュールを有効にしてください。</string>
 </resources>

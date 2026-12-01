@@ -11,10 +11,10 @@ android {
 
     defaultConfig {
         applicationId 'dev.ryuya.galaxybar'
-        minSdk 36
+        minSdk 35
         targetSdk 37
-        versionCode 76
-        versionName '0.7.29'
+        versionCode 77
+        versionName '0.7.30'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 

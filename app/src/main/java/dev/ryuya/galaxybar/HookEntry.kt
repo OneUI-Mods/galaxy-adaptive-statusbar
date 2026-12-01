@@ -81,7 +81,9 @@ class HookEntry : XposedModule() {
         onModuleLoaded(param)
         reconnectState = state
         check(MainThreadReload.run(main) {
-            check(DexSymbols.canInstallNow(context)) { "SystemUI discovery is still preparing" }
+            if (!isLegacyPlatform()) {
+                check(DexSymbols.canInstallNow(context)) { "SystemUI discovery is still preparing" }
+            }
             check(canInstallSystemUi(loader)) { "SystemUI binding proof is unavailable" }
             check(installSystemUi(context, loader, root?.takeIf(View::isAttachedToWindow))) {
                 "Adaptive Bar startup protection is active"
@@ -144,7 +146,8 @@ class HookEntry : XposedModule() {
             return
         val canVerifyTargets = Build.VERSION.SDK_INT in 36..37 &&
             Build.MANUFACTURER.equals("samsung", ignoreCase = true)
-        if (!HookCompatibility.isCurrentSupported() && !canVerifyTargets) {
+        if (isLegacyPlatform() && launcher) return
+        if (!HookCompatibility.isCurrentSupported() && !canVerifyTargets && !isLegacyPlatform()) {
             Hooks.log("GalaxyBar: unsupported firmware " + Build.DISPLAY)
             return
         }
@@ -173,6 +176,7 @@ class HookEntry : XposedModule() {
         @Volatile private var reconnectState: Array<*>? = null
         private var systemHost: Context? = null
         private var engine: Engine? = null
+        private var legacyNotificationIcons: LegacyNotificationIcons? = null
         private var protection: CrashGuard? = null
         private var initialized: Boolean = false
         private val firstUnlock = FirstUnlockGate()
@@ -186,6 +190,11 @@ class HookEntry : XposedModule() {
             if (HookEntry.initialized) return
             HookEntry.initialized = true
             firstUnlock.run(context) {
+                if (isLegacyPlatform()) {
+                    if (canInstallSystemUi(loader)) installPrepared(context, loader)
+                    else Hooks.log("GalaxyBar: One UI 7 notification icon contract unavailable")
+                    return@run
+                }
                 val reviewed = HookCompatibility.isCurrentSupported()
                 DexSymbols.whenPrepared(context, requireProof = !reviewed) {
                     val supported = if (context.packageName == LAUNCHER) {
@@ -206,8 +215,12 @@ class HookEntry : XposedModule() {
         private fun fullSystemUiContract(loader: ClassLoader?) =
             HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)
 
+        private fun isLegacyPlatform() =
+            Build.VERSION.SDK_INT == 35 && "samsung".equals(Build.MANUFACTURER, ignoreCase = true)
+
         private fun canInstallSystemUi(loader: ClassLoader?) =
-            fullSystemUiContract(loader) || (DexSymbols.provesOwner(loader, CLOCK) &&
+            if (isLegacyPlatform()) loader != null && NotificationIconRepair.supports(loader)
+            else fullSystemUiContract(loader) || (DexSymbols.provesOwner(loader, CLOCK) &&
                 (DexSymbols.provesOwner(loader, NETWORK_SPEED) || DexSymbols.provesOwner(loader, NOTIFICATION_ICON)))
 
         private fun installPrepared(context: Context, loader: ClassLoader?) {
@@ -246,12 +259,18 @@ class HookEntry : XposedModule() {
         }
 
         private fun installSystemUi(context: Context, loader: ClassLoader, root: View? = null): Boolean {
-            protection = CrashGuard.open(context, false)
-            if (protection?.allowsHooks() != true) return false
+            val guard = CrashGuard.open(context, false)
+            protection = guard
+            if (!guard.allowsHooks()) return false
             Hooks.enableRetirement()
             systemLoader = loader
-            installHooks(loader)
-            if (root != null) attachRoot(root)
+            if (isLegacyPlatform()) {
+                legacyNotificationIcons = LegacyNotificationIcons(context, loader, guard)
+                    .also(LegacyNotificationIcons::start)
+            } else {
+                installHooks(loader)
+                if (root != null) attachRoot(root)
+            }
             systemHost = context
             return true
         }
@@ -260,6 +279,8 @@ class HookEntry : XposedModule() {
             main.removeCallbacksAndMessages(null)
             for ((view, watch) in clockWatches.entries.toList()) watch.detach(view)
             clockWatches.clear()
+            runCatching { legacyNotificationIcons?.close() }.onFailure(Hooks::log)
+            legacyNotificationIcons = null
             runCatching { engine?.closeForHotReload() }.onFailure(Hooks::log)
             engine = null
             disableColors()

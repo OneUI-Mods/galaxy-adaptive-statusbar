@@ -103,4 +103,5 @@
   <string name="notification_icon_style">Corrección de iconos de notificación</string>
   <string name="notification_icon_letters">Letras del nombre de la app</string>
   <string name="notification_icon_monochrome">Icono monocromo de la app</string>
+    <string name="one_ui_7_notification_note">One UI 7 permite corregir iconos de notificación. Activa el módulo para SystemUI en Vector.</string>
 </resources>

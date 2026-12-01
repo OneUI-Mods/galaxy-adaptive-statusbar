@@ -103,4 +103,5 @@
   <string name="notification_icon_style">通知图标修正</string>
   <string name="notification_icon_letters">应用名称字母</string>
   <string name="notification_icon_monochrome">单色应用图标</string>
+    <string name="one_ui_7_notification_note">One UI 7 支持修复通知图标。请在 Vector 中为 SystemUI 启用此模块。</string>
 </resources>

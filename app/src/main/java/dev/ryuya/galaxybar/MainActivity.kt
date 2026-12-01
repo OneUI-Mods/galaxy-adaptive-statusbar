@@ -45,6 +45,7 @@ import java.util.function.IntConsumer
 import kotlin.math.round
 
 class MainActivity : AppCompatActivity() {
+    private val notificationOnly = Build.VERSION.SDK_INT == 35
     private var pages: SettingsTabs? = null
     private var prefs: SharedPreferences? = null
     private var status: MaterialTextView? = null
@@ -66,7 +67,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 if (!blocked) guardResetting = false
                 guardResetControl!!.setEnabled(blocked && !guardResetting)
-                status!!.setText(
+                status?.setText(
                     if (blocked) getString(R.string.guard_blocked)
                     else if (age < 15)
                         (latest.getString("text", "") +
@@ -103,7 +104,7 @@ class MainActivity : AppCompatActivity() {
         safe.addView(toolbar, android.widget.LinearLayout.LayoutParams(-1, dp(64)))
         pages = SettingsTabs(this, safe, state)
         val body = pages!!.page(R.string.tab_colors)
-        val adjustments = pages!!.page(R.string.tab_adjustments)
+        val adjustmentPage = if (notificationOnly) null else pages!!.page(R.string.tab_adjustments)
         val operation = pages!!.page(R.string.tab_status)
         val information = pages!!.page(R.string.tab_about)
         val startup = card(information)
@@ -132,6 +133,19 @@ class MainActivity : AppCompatActivity() {
         val enabled = toggle(hero, getString(R.string.enabled), "enabled", false)
         enabledControl = enabled
         enabled.setId(R.id.module_enabled)
+        if (notificationOnly) {
+            text(
+                hero,
+                getString(R.string.one_ui_7_notification_note),
+                com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
+            )
+            addNotificationIconOptions(card(body))
+            addGuardControls(card(operation))
+            addInformationSettings(information)
+            pages!!.restore()
+            return
+        }
+        val adjustments = requireNotNull(adjustmentPage)
         val preview = MaterialCardView(this)
         preview.setRadius(dp(20).toFloat())
         preview.setStrokeWidth(0)
@@ -190,19 +204,7 @@ class MainActivity : AppCompatActivity() {
         )
         toggle(targets, getString(R.string.clock), "clock", true)
         toggle(targets, getString(R.string.notifications), "notifications", true)
-        dropdown(
-            targets,
-            getString(R.string.notification_icon_style),
-            arrayOf(
-                getString(R.string.notification_icon_letters),
-                getString(R.string.notification_icon_monochrome),
-            ),
-            NotificationIconStyle.fromPreference(prefs!!.getString(NotificationIconStyle.KEY, null)).ordinal,
-            MainActivity.Selection { index ->
-                prefs!!.edit().putString(NotificationIconStyle.KEY, NotificationIconStyle.entries[index].preference).apply()
-            },
-            R.id.notification_icon_style,
-        )
+        addNotificationIconOptions(targets)
         toggle(targets, getString(R.string.signals), "signals", true)
         toggle(targets, getString(R.string.battery), "battery", true)
         text(
@@ -365,6 +367,28 @@ class MainActivity : AppCompatActivity() {
         )
         toggle(diagnostic, getString(R.string.fixed_test), "fixed", false)
         toggle(diagnostic, getString(R.string.debug), "debug", false)
+        addGuardControls(diagnostic)
+        addInformationSettings(information)
+        pages!!.restore()
+    }
+
+    private fun addNotificationIconOptions(target: LinearLayout) {
+        dropdown(
+            target,
+            getString(R.string.notification_icon_style),
+            arrayOf(
+                getString(R.string.notification_icon_letters),
+                getString(R.string.notification_icon_monochrome),
+            ),
+            NotificationIconStyle.fromPreference(prefs!!.getString(NotificationIconStyle.KEY, null)).ordinal,
+            MainActivity.Selection { index ->
+                prefs!!.edit().putString(NotificationIconStyle.KEY, NotificationIconStyle.entries[index].preference).apply()
+            },
+            R.id.notification_icon_style,
+        )
+    }
+
+    private fun addGuardControls(diagnostic: LinearLayout) {
         text(
             diagnostic,
             getString(R.string.guard_title),
@@ -386,6 +410,9 @@ class MainActivity : AppCompatActivity() {
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
         button(diagnostic, getString(R.string.root_check), Runnable { this.checkRoot() })
+    }
+
+    private fun addInformationSettings(information: LinearLayout) {
         val appearance = card(information)
         text(
             appearance,
@@ -453,7 +480,6 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.legal_title),
             Runnable { startActivity(Intent(this, LicensesActivity::class.java)) },
         )
-        pages!!.restore()
     }
 
     private fun dp(value: Int): Int {
@@ -687,8 +713,8 @@ class MainActivity : AppCompatActivity() {
                             ProcessBuilder(
                                     "su",
                                     "-c",
-                                    "kill -TERM $(pidof com.sec.android.app.launcher) $(pidof" +
-                                        " com.android.systemui)",
+                                    if (notificationOnly) "kill -TERM $(pidof com.android.systemui)"
+                                    else "kill -TERM $(pidof com.sec.android.app.launcher) $(pidof com.android.systemui)",
                                 )
                                 .redirectErrorStream(true)
                                 .start()
@@ -721,8 +747,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun protectionBlocked(): Boolean {
         return getSharedPreferences("guard", Context.MODE_PRIVATE).getBoolean("blocked", false) ||
-            getSharedPreferences("guard_launcher", Context.MODE_PRIVATE)
-                .getBoolean("blocked", false)
+            (!notificationOnly && getSharedPreferences("guard_launcher", Context.MODE_PRIVATE)
+                .getBoolean("blocked", false))
     }
 
     private fun checkRoot() {

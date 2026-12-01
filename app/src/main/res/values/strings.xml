@@ -104,4 +104,5 @@
   <string name="notification_icon_style">Notification icon repair</string>
   <string name="notification_icon_letters">App name letters</string>
   <string name="notification_icon_monochrome">Monochrome app icon</string>
+    <string name="one_ui_7_notification_note">One UI 7 supports notification icon repair. Enable the module for SystemUI in Vector.</string>
 </resources>
