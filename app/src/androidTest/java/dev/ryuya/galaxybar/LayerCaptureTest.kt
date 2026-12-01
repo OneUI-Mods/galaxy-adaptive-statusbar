@@ -25,7 +25,7 @@ open class LayerCaptureTest {
         }
 
         fun getHardwareBuffer(): HardwareBuffer? {
-            return buffer!!
+            return buffer
         }
 
         fun containsSecureLayers(): Boolean {
@@ -34,9 +34,11 @@ open class LayerCaptureTest {
 
         fun asBitmap(): Bitmap? {
             bitmapRequested = true
-            return bitmap!!
+            return bitmap
         }
     }
+
+    private val capture = LayerCapture.ShotAccess(Shot::class.java)
 
     private fun buffer(): HardwareBuffer? {
         return HardwareBuffer.create(
@@ -52,14 +54,10 @@ open class LayerCaptureTest {
     @Throws(Exception::class)
     open fun emptySurfaceResultIsTemporaryAndNextFrameCanRecover() {
         val crop = Rect(100, 401, 117, 418)
-        assertThrows(
-            LayerCapture.UnavailableException::class.java,
-            { LayerCapture.copyCapture(null, crop) },
-        )
         val missing = LayerCaptureTest.Shot(null, null, false)
         assertThrows(
             LayerCapture.UnavailableException::class.java,
-            { LayerCapture.copyCapture(missing, crop) },
+            { capture.copyCapture(missing, crop) },
         )
         assertFalse(missing.bitmapRequested)
 
@@ -67,13 +65,13 @@ open class LayerCaptureTest {
             val pixels = Bitmap.createBitmap(8, 8, Config.ARGB_8888)
             pixels.eraseColor(-0xedcbaa)
             val recovered =
-                LayerCapture.copyCapture(LayerCaptureTest.Shot(buffer!!, pixels, false), crop)
+                capture.copyCapture(LayerCaptureTest.Shot(buffer!!, pixels, false), crop)
             try {
                 assertTrue(buffer!!.isClosed())
                 assertTrue(pixels.isRecycled())
-                assertEquals(-0xedcbaa, recovered!!.getPixel(0, 0))
+                assertEquals(-0xedcbaa, recovered.getPixel(0, 0))
             } finally {
-                recovered!!.recycle()
+                recovered.recycle()
             }
         }
     }
@@ -84,7 +82,7 @@ open class LayerCaptureTest {
             val missing = LayerCaptureTest.Shot(buffer!!, null, false)
             assertThrows(
                 LayerCapture.UnavailableException::class.java,
-                { LayerCapture.copyCapture(missing, Rect(0, 0, 16, 16)) },
+                { capture.copyCapture(missing, Rect(0, 0, 16, 16)) },
             )
             assertTrue(buffer!!.isClosed())
         }
@@ -96,7 +94,7 @@ open class LayerCaptureTest {
             val secure = LayerCaptureTest.Shot(buffer!!, null, true)
             assertThrows(
                 LayerCapture.ProtectedContentException::class.java,
-                { LayerCapture.copyCapture(secure, Rect(0, 0, 16, 16)) },
+                { capture.copyCapture(secure, Rect(0, 0, 16, 16)) },
             )
             assertFalse(secure.bitmapRequested)
             assertTrue(buffer!!.isClosed())
