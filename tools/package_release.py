@@ -33,7 +33,7 @@ def validate(apk, aapt):
         aapt, "dump", "xmltree", "--file", "AndroidManifest.xml", apk, capture=True
     ).stdout
     if ("io.github.libxposed.service.XposedProvider" not in manifest
-            or "dev.ryuya.galaxybar.XposedService" not in manifest):
+            or "net.ryuya_dev.galaxybar.XposedService" not in manifest):
         raise RuntimeError("Missing official API 102 app-side Binder provider")
 
     with zipfile.ZipFile(apk) as archive:

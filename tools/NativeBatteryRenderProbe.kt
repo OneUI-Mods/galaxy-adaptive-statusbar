@@ -1,4 +1,4 @@
-package dev.ryuya.galaxybar
+package net.ryuya_dev.galaxybar
 
 import android.graphics.Color
 import android.graphics.HardwareRenderer

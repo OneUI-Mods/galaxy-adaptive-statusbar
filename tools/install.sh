@@ -19,8 +19,8 @@ if [[ ! -f "$APK" ]]; then
   exit 1
 fi
 adb -s "$SERIAL" install -r "$APK"
-adb -s "$SERIAL" shell 'su -c "/data/adb/lspd/cli scope add dev.ryuya.galaxybar com.android.systemui/0"'
-adb -s "$SERIAL" shell 'su -c "/data/adb/lspd/cli scope add dev.ryuya.galaxybar com.sec.android.app.launcher/0"'
-adb -s "$SERIAL" shell 'su -c "/data/adb/lspd/cli modules enable dev.ryuya.galaxybar"'
-adb -s "$SERIAL" shell am start -n dev.ryuya.galaxybar/.MainActivity
+adb -s "$SERIAL" shell 'su -c "/data/adb/lspd/cli scope add net.ryuya_dev.galaxybar com.android.systemui/0"'
+adb -s "$SERIAL" shell 'su -c "/data/adb/lspd/cli scope add net.ryuya_dev.galaxybar com.sec.android.app.launcher/0"'
+adb -s "$SERIAL" shell 'su -c "/data/adb/lspd/cli modules enable net.ryuya_dev.galaxybar"'
+adb -s "$SERIAL" shell am start -n net.ryuya_dev.galaxybar/.MainActivity
 echo 'Installed. SystemUI must restart once for the hook to load. Color processing defaults to OFF.'

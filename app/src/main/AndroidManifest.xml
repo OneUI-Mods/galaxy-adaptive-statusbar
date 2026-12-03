@@ -29,7 +29,7 @@
       android:exported="false" />
     <provider
       android:name=".ConfigProvider"
-      android:authorities="dev.ryuya.galaxybar.config"
+      android:authorities="net.ryuya_dev.galaxybar.config"
       android:exported="true" />
     <activity
       android:name=".LicensesActivity"
@@ -44,8 +44,8 @@
         <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
       </intent-filter>
     </receiver>
-          <provider android:name="dev.ryuya.galaxybar.compat.DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true" />
-        <receiver android:name="dev.ryuya.galaxybar.compat.DexKitPackageReceiver" android:exported="false">
+          <provider android:name="net.ryuya_dev.galaxybar.compat.DexKitProvider" android:authorities="${applicationId}.dexkit" android:exported="true" />
+        <receiver android:name="net.ryuya_dev.galaxybar.compat.DexKitPackageReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.PACKAGE_REPLACED"/><action android:name="android.intent.action.PACKAGE_ADDED"/><data android:scheme="package"/></intent-filter>
         </receiver>
     </application>

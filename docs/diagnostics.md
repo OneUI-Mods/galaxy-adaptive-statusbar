@@ -7,8 +7,8 @@ python3 tools/adb_target.py --remember HOST:PORT  # 許可済み端末の初回�
 bash tools/adb.sh shell getprop ro.build.display.id
 bash tools/adb.sh shell 'su -c "id; cat /proc/self/attr/current"'
 bash tools/adb.sh shell 'su -c "/data/adb/lspd/cli status"'
-bash tools/adb.sh shell 'su -c "/data/adb/lspd/cli scope ls dev.ryuya.galaxybar"'
-bash tools/adb.sh shell 'run-as dev.ryuya.galaxybar cat shared_prefs/status.xml'
+bash tools/adb.sh shell 'su -c "/data/adb/lspd/cli scope ls net.ryuya_dev.galaxybar"'
+bash tools/adb.sh shell 'run-as net.ryuya_dev.galaxybar cat shared_prefs/status.xml'
 bash tools/adb.sh shell 'su -c "grep GalaxyBar /data/adb/lspd/log/modules* | tail -40"'
 ```
 
@@ -91,10 +91,10 @@ bash tools/adb.sh shell 'su -c "rm -f /data/user_de/0/com.android.systemui/cache
 debug APKのみ、非公開の`CaptureFixtureActivity`にSurfaceViewで動く白黒縞と、同梱の自作動画があります。rootからの起動例（解除済みで行う）:
 
 ```sh
-bash tools/adb.sh shell 'su -c "am start --user 0 -n dev.ryuya.galaxybar/.CaptureFixtureActivity"'
-bash tools/adb.sh shell 'su -c "am start --user 0 -n dev.ryuya.galaxybar/.CaptureFixtureActivity --ez video true"'
+bash tools/adb.sh shell 'su -c "am start --user 0 -n net.ryuya_dev.galaxybar/.CaptureFixtureActivity"'
+bash tools/adb.sh shell 'su -c "am start --user 0 -n net.ryuya_dev.galaxybar/.CaptureFixtureActivity --ez video true"'
 # 保護画面ではスクリーンショットを取らず、取得拒否・標準色復帰の状態を確認する
-bash tools/adb.sh shell 'su -c "am start --user 0 -n dev.ryuya.galaxybar/.CaptureFixtureActivity --ez secure true"'
+bash tools/adb.sh shell 'su -c "am start --user 0 -n net.ryuya_dev.galaxybar/.CaptureFixtureActivity --ez secure true"'
 ```
 
 ## 負荷の測定例
@@ -191,7 +191,7 @@ OFFでも再ONを検出するための設定監視と時計Viewのライフサ�
 ```sh
 bash tools/adb.sh install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
 # 対応端末で本モジュールを読み込み、画面を解除して実行
-bash tools/adb.sh shell am instrument -w -e class dev.ryuya.galaxybar.HookToggleTest dev.ryuya.galaxybar.test/androidx.test.runner.AndroidJUnitRunner
+bash tools/adb.sh shell am instrument -w -e class net.ryuya_dev.galaxybar.HookToggleTest net.ryuya_dev.galaxybar.test/androidx.test.runner.AndroidJUnitRunner
 ```
 
 ## クラッシュ保護の誤作動調査

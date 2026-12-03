@@ -3,18 +3,18 @@ plugins {
 }
 
 android {
-    namespace 'dev.ryuya.galaxybar'
+    namespace 'net.ryuya_dev.galaxybar'
     compileSdk {
         version = release(37) { minorApiLevel = 2 }
     }
     buildToolsVersion '37.0.0'
 
     defaultConfig {
-        applicationId 'dev.ryuya.galaxybar'
+        applicationId 'net.ryuya_dev.galaxybar'
         minSdk 35
         targetSdk 37
-        versionCode 79
-        versionName '0.7.32'
+        versionCode 80
+        versionName '0.7.33'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
