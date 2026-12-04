@@ -496,8 +496,8 @@ class MainActivity : AppCompatActivity() {
     private fun card(parent: LinearLayout): LinearLayout {
         val card = MaterialCardView(this)
         val params = android.widget.LinearLayout.LayoutParams(-1, -2)
-        params.setMargins(0, 0, 0, dp(16))
-        card.setRadius(dp(28).toFloat())
+        params.setMargins(0, dp(4), 0, dp(16))
+        card.setRadius(dp(24).toFloat())
         card.setStrokeWidth(0)
         card.setCardBackgroundColor(
             MaterialColors.getColor(
@@ -516,6 +516,9 @@ class MainActivity : AppCompatActivity() {
         text.setTextAppearance(appearance)
         text.setText(value)
         text.setLineSpacing(dp(2).toFloat(), 1f)
+        val isTitle =
+            appearance == com.google.android.material.R.style.TextAppearance_Material3_TitleMedium ||
+                appearance == com.google.android.material.R.style.TextAppearance_Material3_TitleSmall
         if (appearance == com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
             text.setTextColor(
                 MaterialColors.getColor(
@@ -523,8 +526,13 @@ class MainActivity : AppCompatActivity() {
                     com.google.android.material.R.attr.colorOnSurfaceVariant,
                 ),
             )
+        else if (appearance == com.google.android.material.R.style.TextAppearance_Material3_TitleSmall)
+            text.setTextColor(
+                MaterialColors.getColor(text, androidx.appcompat.R.attr.colorPrimary),
+            )
         val params = android.widget.LinearLayout.LayoutParams(-1, -2)
-        params.setMargins(0, dp(8), 0, dp(8))
+        if (isTitle) params.setMargins(0, dp(12), 0, dp(4))
+        else params.setMargins(0, dp(4), 0, dp(8))
         parent.addView(text, params)
         return text
     }
@@ -537,7 +545,7 @@ class MainActivity : AppCompatActivity() {
     ): MaterialSwitch {
         val control = MaterialSwitch(this)
         control.setText(label)
-        control.setMinHeight(dp(60))
+        control.setMinHeight(dp(56))
         control.setTextAppearance(
             com.google.android.material.R.style.TextAppearance_Material3_BodyLarge,
         )
@@ -601,11 +609,11 @@ class MainActivity : AppCompatActivity() {
         val button = MaterialButton(ContextThemeWrapper(this, R.style.TonalActionTheme))
         button.setMinHeight(dp(52))
         button.setGravity(Gravity.START or Gravity.CENTER_VERTICAL)
-        button.setCornerRadius(dp(20))
+        button.setCornerRadius(dp(16))
         button.setText(label)
         button.setOnClickListener(OnClickListener { view: View? -> action.run() })
         val position = android.widget.LinearLayout.LayoutParams(-1, -2)
-        position.setMargins(0, dp(4), 0, dp(8))
+        position.setMargins(0, dp(6), 0, dp(6))
         parent.addView(button, position)
         return button
     }
