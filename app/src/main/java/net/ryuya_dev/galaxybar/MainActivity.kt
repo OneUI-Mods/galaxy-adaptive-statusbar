@@ -146,7 +146,7 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val adjustments = requireNotNull(adjustmentPage)
-        val preview = MaterialCardView(this)
+        val preview = MaterialCardView(this).apply { cardElevation = 0f }
         preview.setRadius(dp(20).toFloat())
         preview.setStrokeWidth(0)
         preview.setClickable(true)
@@ -494,9 +494,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun card(parent: LinearLayout): LinearLayout {
-        val card = MaterialCardView(this)
+        val card = MaterialCardView(this).apply { cardElevation = 0f }
         val params = android.widget.LinearLayout.LayoutParams(-1, -2)
-        params.setMargins(0, dp(4), 0, dp(16))
+        params.setMargins(0, dp(4), 0, dp(20))
         card.setRadius(dp(24).toFloat())
         card.setStrokeWidth(0)
         card.setCardBackgroundColor(
