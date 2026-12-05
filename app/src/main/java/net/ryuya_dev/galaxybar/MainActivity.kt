@@ -52,6 +52,7 @@ class MainActivity : AppCompatActivity() {
     private var guardSummary: MaterialTextView? = null
     private var enabledControl: MaterialSwitch? = null
     private var targetControls: LinearLayout? = null
+    private var groupingControls: LinearLayout? = null
     private var guardResetControl: MaterialButton? = null
     private var guardResetting: Boolean = false
     private val handler: Handler = Handler(Looper.getMainLooper())
@@ -175,6 +176,7 @@ class MainActivity : AppCompatActivity() {
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
         val groupingCard = card(body)
+        groupingControls = groupingCard
         val groupingLabels =
             arrayOf<String?>(
                 getString(R.string.color_grouping_characters),
@@ -571,9 +573,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun updateTargetControls() {
-        val targets = targetControls ?: return
         val active = enabledControl?.isChecked == true
-        targets.alpha = if (active) 1f else 0.5f
         fun setInteractive(view: View) {
             if (view is MaterialSwitch || view is MaterialButton ||
                 view is MaterialAutoCompleteTextView || view is TextInputLayout) {
@@ -583,7 +583,10 @@ class MainActivity : AppCompatActivity() {
                 for (index in 0 until view.childCount) setInteractive(view.getChildAt(index))
             }
         }
-        setInteractive(targets)
+        listOfNotNull(groupingControls, targetControls).forEach { card ->
+            card.alpha = if (active) 1f else 0.5f
+            setInteractive(card)
+        }
     }
 
     private fun interface Selection {
