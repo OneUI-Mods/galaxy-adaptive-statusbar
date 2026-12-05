@@ -51,6 +51,7 @@ class MainActivity : AppCompatActivity() {
     private var status: MaterialTextView? = null
     private var guardSummary: MaterialTextView? = null
     private var enabledControl: MaterialSwitch? = null
+    private var targetControls: LinearLayout? = null
     private var guardResetControl: MaterialButton? = null
     private var guardResetting: Boolean = false
     private val handler: Handler = Handler(Looper.getMainLooper())
@@ -62,6 +63,7 @@ class MainActivity : AppCompatActivity() {
                 val blocked = protectionBlocked()
                 enabledControl!!.setEnabled(!blocked)
                 enabledControl!!.setChecked(!blocked && prefs!!.getBoolean("enabled", false))
+                updateTargetControls()
                 guardSummary!!.setText(
                     getString(if (blocked) R.string.guard_blocked else R.string.guard_note),
                 )
@@ -197,6 +199,7 @@ class MainActivity : AppCompatActivity() {
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
         val targets = card(body)
+        targetControls = targets
         text(
             targets,
             getString(R.string.color_targets),
@@ -212,6 +215,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.battery_note),
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
+        updateTargetControls()
         val sampling = card(body)
         val rates = intArrayOf(5, 10, 15, 30)
         val rateLabels = arrayOf<String?>("5 Hz", "10 Hz", "15 Hz", getString(R.string.rate_30))
@@ -559,10 +563,27 @@ class MainActivity : AppCompatActivity() {
                     return@OnCheckedChangeListener
                 }
                 prefs!!.edit().putBoolean(key, checked).apply()
+                if (key == "enabled") updateTargetControls()
             },
         )
         parent.addView(control, android.widget.LinearLayout.LayoutParams(-1, -2))
         return control
+    }
+
+    private fun updateTargetControls() {
+        val targets = targetControls ?: return
+        val active = enabledControl?.isChecked == true
+        targets.alpha = if (active) 1f else 0.5f
+        fun setInteractive(view: View) {
+            if (view is MaterialSwitch || view is MaterialButton ||
+                view is MaterialAutoCompleteTextView || view is TextInputLayout) {
+                view.isEnabled = active
+            }
+            if (view is android.view.ViewGroup) {
+                for (index in 0 until view.childCount) setInteractive(view.getChildAt(index))
+            }
+        }
+        setInteractive(targets)
     }
 
     private fun interface Selection {
