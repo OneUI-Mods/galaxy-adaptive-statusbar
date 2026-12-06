@@ -17,6 +17,7 @@ object Android16Hooks {
         device: String?,
         display: String?,
     ): Boolean {
-        return sdk == 36 && "m3q" == device && Android16Hooks.BUILD == display
+        // 機種名・ビルド番号縛りは廃止し、Samsung 製 Android 16 端末と契約検証で判定する。
+        return sdk == 36 && "samsung".equals(manufacturer, ignoreCase = true)
     }
 }

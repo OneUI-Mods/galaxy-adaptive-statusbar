@@ -19,11 +19,10 @@ object Android17Hooks {
         device: String?,
         display: String?,
     ): Boolean {
-        // BZI9 and BZJC use the same reviewed class and member contracts.
-        return isCandidate(sdk, manufacturer) && model == "SM-S948Q" && device == "m3q" &&
-            (display == BUILD || display == BZJC_BUILD)
+        // 機種名・ビルド番号縛りは廃止し、Samsung 製 Android 17+ 端末と各機能の契約検証で判定する。
+        return isCandidate(sdk, manufacturer)
     }
 
     fun isCandidate(sdk: Int, manufacturer: String?): Boolean =
-        sdk == 37 && "samsung".equals(manufacturer, ignoreCase = true)
+        sdk >= 37 && "samsung".equals(manufacturer, ignoreCase = true)
 }

@@ -103,11 +103,9 @@ object NetworkSpeedTintAdapter {
                 }
             },
         )
-        // Width history and the observer were reviewed on this exact One UI build.
-        if (Build.VERSION.INCREMENTAL == "S948QOPU1BZI9") {
-            runCatching { installStableTextUpdate(owner) }
-                .onFailure { Hooks.log("GalaxyBar: native speed update left unchanged: ${it.javaClass.simpleName}") }
-        }
+        // ビルド番号縛りは廃止し、対象フィールドと型を実行時検証したうえで安全に適用する。
+        runCatching { installStableTextUpdate(owner) }
+            .onFailure { Hooks.log("GalaxyBar: native speed update left unchanged: ${it.javaClass.simpleName}") }
     }
 
     @Suppress("DEPRECATION")

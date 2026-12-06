@@ -20,11 +20,8 @@ object HookCompatibility {
 
     @JvmStatic
     fun matchesLauncherVersion(sdk: Int, version: Long): Boolean {
-        return when (HookCompatibility.platform(sdk)) {
-            HookCompatibility.Platform.ANDROID_16 -> version == Android16Hooks.LAUNCHER_VERSION
-            HookCompatibility.Platform.ANDROID_17 -> version == Android17Hooks.LAUNCHER_VERSION
-            HookCompatibility.Platform.UNSUPPORTED -> false
-        }
+        // 特定の Launcher versionCode 縛りを廃止し、対象プラットフォーム＋各機能の契約検証に委ねる。
+        return HookCompatibility.platform(sdk) != HookCompatibility.Platform.UNSUPPORTED && version > 0L
     }
 
     @JvmStatic
@@ -59,9 +56,9 @@ object HookCompatibility {
 
     @JvmStatic
     fun platform(sdk: Int): HookCompatibility.Platform {
-        return when (sdk) {
-            36 -> HookCompatibility.Platform.ANDROID_16
-            37 -> HookCompatibility.Platform.ANDROID_17
+        return when {
+            sdk == 36 -> HookCompatibility.Platform.ANDROID_16
+            sdk >= 37 -> HookCompatibility.Platform.ANDROID_17
             else -> HookCompatibility.Platform.UNSUPPORTED
         }
     }
