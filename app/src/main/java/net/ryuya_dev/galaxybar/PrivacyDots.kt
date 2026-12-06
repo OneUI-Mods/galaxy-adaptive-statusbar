@@ -319,9 +319,12 @@ object PrivacyDots {
     }
 
     private fun findDot(view: View): View? {
-        try {
-            if (view.resources.getResourceEntryName(view.id) == "privacy_dot") return view
-        } catch (_: NotFoundException) {}
+        val rawId = view.id
+        if (rawId != View.NO_ID && (rawId ushr 24) != 0 && (rawId ushr 24) != 0xff) {
+            try {
+                if (view.resources.getResourceEntryName(rawId) == "privacy_dot") return view
+            } catch (_: NotFoundException) {}
+        }
         if (view is ViewGroup)
             for (i in 0 until view.childCount) findDot(view.getChildAt(i))?.let {
                 return it

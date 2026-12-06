@@ -161,9 +161,11 @@ object NetworkSpeedTintAdapter {
         val patternPrefix0 = Build.VERSION.SDK_INT != 37
         val parent = if (!patternPrefix0) view.getParent() as? View else null
         if (patternPrefix0 || parent == null) return false
+        val rawId = view.getId()
+        if (rawId == View.NO_ID || (rawId ushr 24) == 0 || (rawId ushr 24) == 0xff) return false
         val resource: String?
         try {
-            resource = view.getResources().getResourceEntryName(view.getId())
+            resource = view.getResources().getResourceEntryName(rawId)
         } catch (ignored: NotFoundException) {
             return false
         }

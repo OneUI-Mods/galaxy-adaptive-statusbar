@@ -594,9 +594,12 @@ object PrivacySlide {
     @JvmStatic
     private fun find(view: View?, name: String?): View? {
         if (view == null) return null
-        try {
-            if (view.getResources().getResourceEntryName(view.getId()) == name) return view
-        } catch (ignored: NotFoundException) {}
+        val rawId = view.getId()
+        if (rawId != View.NO_ID && (rawId ushr 24) != 0 && (rawId ushr 24) != 0xff) {
+            try {
+                if (view.getResources().getResourceEntryName(rawId) == name) return view
+            } catch (ignored: NotFoundException) {}
+        }
         if (view is ViewGroup)
             for (i in 0 until view.getChildCount()) {
                 val found = PrivacySlide.find(view.getChildAt(i), name)

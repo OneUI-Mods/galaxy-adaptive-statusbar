@@ -427,9 +427,12 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
             return
         val name = view.javaClass.compatibleName()
         var resource: String = ""
-        try {
-            resource = view.getResources().getResourceEntryName(view.getId())
-        } catch (ignored: Exception) {}
+        val rawId = view.getId()
+        if (rawId != View.NO_ID && (rawId ushr 24) != 0 && (rawId ushr 24) != 0xff) {
+            try {
+                resource = view.getResources().getResourceEntryName(rawId)
+            } catch (ignored: Exception) {}
+        }
         val capsule = StatusBarElements.isCompoundIndicator(name, resource)
         if (
             capsule ||
