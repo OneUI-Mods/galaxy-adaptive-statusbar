@@ -13,8 +13,8 @@ android {
         applicationId 'net.ryuya_dev.galaxybar'
         minSdk 35
         targetSdk 37
-        versionCode 86
-        versionName '0.7.39'
+        versionCode 87
+        versionName '0.7.40'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
@@ -25,6 +25,14 @@ android {
 
     buildFeatures {
         buildConfig true
+    }
+
+    buildTypes {
+        release {
+            debuggable false
+            minifyEnabled true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
     }
 }
 
