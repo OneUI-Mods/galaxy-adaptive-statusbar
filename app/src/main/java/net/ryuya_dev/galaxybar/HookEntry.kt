@@ -160,13 +160,20 @@ class HookEntry : XposedModule() {
 
     private fun loadPackage(packageName: String, classLoader: ClassLoader?) {
         val launcher: Boolean = packageName == LAUNCHER
-        if ((!launcher && packageName != "com.android.systemui") || processName != packageName)
+        if ((!launcher && packageName != "com.android.systemui") || processName != packageName) {
+            // 対象外の補助プロセス（:screenshot等）は即座にデタッチし、ホットリロード拒否によるDEXリークを防ぐ。
+            detach()
             return
+        }
         val canVerifyTargets = Build.VERSION.SDK_INT in 36..37 &&
             Build.MANUFACTURER.equals("samsung", ignoreCase = true)
-        if (isLegacyPlatform() && launcher) return
+        if (isLegacyPlatform() && launcher) {
+            detach()
+            return
+        }
         if (!HookCompatibility.isCurrentSupported() && !canVerifyTargets && !isLegacyPlatform()) {
             Hooks.log("GalaxyBar: unsupported firmware " + Build.DISPLAY)
+            detach()
             return
         }
         val bootstrap = arrayOfNulls<Unhook>(1)
