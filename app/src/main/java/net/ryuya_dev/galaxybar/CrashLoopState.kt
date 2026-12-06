@@ -27,13 +27,28 @@ class CrashLoopState {
     @JvmField var resetToken: String = ""
     @JvmField var cause: String = ""
     @JvmField var lastStopCause: String = ""
+    @JvmField var moduleVersion: Int = 0
+    @JvmField var hostVersion: Long = 0L
 
     fun observe(
         now: Long,
         currentBoot: Int,
         requestedReset: String,
         exits: MutableList<CrashLoopState.Exit?>,
+        currentModuleVersion: Int = moduleVersion,
+        currentHostVersion: Long = hostVersion,
     ) {
+        val versionChanged =
+            (currentModuleVersion > 0 && moduleVersion != currentModuleVersion) ||
+                (hostVersion > 0L && currentHostVersion > 0L && hostVersion != currentHostVersion)
+        if (versionChanged) {
+            blocked = false
+            cause = ""
+            launches.clear()
+            crashes.clear()
+        }
+        if (currentModuleVersion > 0) moduleVersion = currentModuleVersion
+        if (currentHostVersion > 0L) hostVersion = currentHostVersion
         if (!requestedReset.isEmpty() && requestedReset != resetToken) {
             blocked = false
             cause = ""
@@ -91,6 +106,8 @@ class CrashLoopState {
         p.setProperty("cause", cause)
         p.setProperty("last_stop_cause", lastStopCause)
         p.setProperty("last_stop_at", lastStopAt.toString())
+        if (moduleVersion > 0) p.setProperty("module_version", moduleVersion.toString())
+        if (hostVersion > 0L) p.setProperty("host_version", hostVersion.toString())
         val starts = StringJoiner(";")
         launches.forEach { (pid: Int?, time: Long?) -> starts.add(pid.toString() + ":" + time) }
         p.setProperty("launches", starts.toString())
@@ -127,6 +144,8 @@ class CrashLoopState {
             state.cause = p.getProperty("cause", "")
             state.lastStopCause = p.getProperty("last_stop_cause", "")
             state.lastStopAt = p.getProperty("last_stop_at", "0").toLong()
+            state.moduleVersion = p.getProperty("module_version", "0").toIntOrNull() ?: 0
+            state.hostVersion = p.getProperty("host_version", "0").toLongOrNull() ?: 0L
             for (entry in TextCompatibility.split(p.getProperty("launches", ""), ";")) {
                 if (entry.isEmpty()) continue
                 val pair = TextCompatibility.split(entry, ":")

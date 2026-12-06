@@ -12,6 +12,7 @@ import android.view.View
 import android.view.View.OnAttachStateChangeListener
 import android.view.ViewGroup
 import android.view.ViewTreeObserver.OnPreDrawListener
+import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.compat.compatibleField
@@ -82,24 +83,25 @@ internal object ChargingMotion {
     fun install(loader: ClassLoader?) {
         if (Build.VERSION.SDK_INT != 37 || installed) return
         try {
+            val dex = GalaxyBarDexResolvers.resolveChargingMotion()
             val visibility =
                 Reflect.findClass(
-                    BASE +
-                        "pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl\$shouldHomeStatusBarBeVisible\$1",
+                    dex?.shouldHomeBeVisibleClass
+                        ?: (BASE + "pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl\$shouldHomeStatusBarBeVisible\$1"),
                     loader,
                 )
             val chip = Reflect.findClass(BASE + "events.SamsungBatteryStatusChip", loader)
             val update =
                 Reflect.findClass(
-                    BASE +
-                        "events.SamsungBatteryStatusChip\$getSystemIconAnimator\$translationXAnimator\$1\$1",
+                    dex?.translationXClass
+                        ?: (BASE + "events.SamsungBatteryStatusChip\$getSystemIconAnimator\$translationXAnimator\$1\$1"),
                     loader,
                 )
             val animator = Reflect.findClass("androidx.core.animation.Animator", loader)
             val alpha =
                 Reflect.findClass(
-                    BASE +
-                        "events.SamsungBatteryStatusChip\$getSystemIconAnimator\$alphaAnimator\$1\$1",
+                    dex?.alphaClass
+                        ?: (BASE + "events.SamsungBatteryStatusChip\$getSystemIconAnimator\$alphaAnimator\$1\$1"),
                     loader,
                 )
             val alphaOwner = alpha.compatibleDeclaredField("this\$0").apply { isAccessible = true }
@@ -110,7 +112,8 @@ internal object ChargingMotion {
             val alphaValue = alphaAnimator.type.compatibleMethod("getAnimatedValue")
             val cleanup =
                 Reflect.findClass(
-                    BASE + "pipeline.shared.ui.composable.ChargingVIKt\$ChargingVI\$1\$1",
+                    dex?.chargingViCleanupClass
+                        ?: (BASE + "pipeline.shared.ui.composable.ChargingVIKt\$ChargingVI\$1\$1"),
                     loader,
                 )
             val cleanupLabel =

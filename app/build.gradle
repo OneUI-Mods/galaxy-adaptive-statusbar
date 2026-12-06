@@ -13,8 +13,8 @@ android {
         applicationId 'net.ryuya_dev.galaxybar'
         minSdk 35
         targetSdk 37
-        versionCode 89
-        versionName '0.7.42'
+        versionCode 90
+        versionName '0.7.43'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 

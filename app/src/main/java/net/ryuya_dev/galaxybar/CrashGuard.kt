@@ -207,7 +207,10 @@ class CrashGuard private constructor(context: Context) {
                         )
                 }
                 val now = System.currentTimeMillis()
-                guard.state.observe(now, boot, reset, exits)
+                val hostVersion = runCatching {
+                    context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
+                }.getOrDefault(0L)
+                guard.state.observe(now, boot, reset, exits, BuildConfig.VERSION_CODE, hostVersion)
                 if (!guard.state.blocked && armOnOpen) {
                     guard.state.arm(Process.myPid(), now)
                     guard.armed = true

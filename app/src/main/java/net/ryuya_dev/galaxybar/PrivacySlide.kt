@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.ViewTreeObserver.OnPreDrawListener
 import android.view.WindowInsets.Type
 import android.view.animation.PathInterpolator
+import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.compat.compatibleName
@@ -123,9 +124,11 @@ object PrivacySlide {
                     loader,
                 )
             val function = Reflect.findClass("kotlin.jvm.functions.Function1", loader)
+            val dex = GalaxyBarDexResolvers.resolvePrivacySlide()
             val attributes =
                 Reflect.findClass(
-                    "com.android.systemui.statusbar.data.repository.StatusBarModePerDisplayRepositoryImpl\$commandQueueCallback$1",
+                    dex?.commandQueueCallbackClass
+                        ?: "com.android.systemui.statusbar.data.repository.StatusBarModePerDisplayRepositoryImpl\$commandQueueCallback\$1",
                     loader,
                 )
             val regions =
@@ -171,20 +174,20 @@ object PrivacySlide {
                 )
             val flags =
                 Reflect.findClass(
-                    PrivacySlide.BASE +
-                        "pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl\$isSystemInfoVisible$1",
+                    dex?.isSystemInfoVisibleClass
+                        ?: (PrivacySlide.BASE + "pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl\$isSystemInfoVisible\$1"),
                     loader,
                 )
             val home =
                 Reflect.findClass(
-                    PrivacySlide.BASE +
-                        "pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl\$shouldHomeStatusBarBeVisible$1",
+                    dex?.shouldHomeBeVisibleClass
+                        ?: (PrivacySlide.BASE + "pipeline.shared.ui.viewmodel.HomeStatusBarViewModelImpl\$shouldHomeStatusBarBeVisible\$1"),
                     loader,
                 )
             val samsung =
                 Reflect.findClass(
-                    PrivacySlide.BASE +
-                        "pipeline.shared.domain.interactor.SamsungHomeStatusBarInteractor\$special$\$inlined\$combine$1$3",
+                    dex?.samsungCombineClass
+                        ?: (PrivacySlide.BASE + "pipeline.shared.domain.interactor.SamsungHomeStatusBarInteractor\$special\$\$inlined\$combine\$1\$3"),
                     loader,
                 )
             // Verify every contract before registering any optional hook.

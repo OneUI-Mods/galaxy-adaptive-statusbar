@@ -16,6 +16,7 @@ import android.view.View
 import android.view.View.OnAttachStateChangeListener
 import android.view.ViewTreeObserver.OnGlobalLayoutListener
 import android.widget.ImageView
+import net.ryuya_dev.galaxybar.compat.DexRuntimeCache
 import net.ryuya_dev.galaxybar.compat.DexSymbols
 import net.ryuya_dev.galaxybar.hook.HookCallback
 import net.ryuya_dev.galaxybar.hook.HookCallback.MethodHookParam
@@ -36,6 +37,7 @@ class HookEntry : XposedModule() {
 
     override fun onModuleLoaded(p: ModuleLoadedParam) {
         Hooks.attach(this)
+        DexRuntimeCache.configureModule(moduleApplicationInfo)
         processName = p.getProcessName()
     }
 

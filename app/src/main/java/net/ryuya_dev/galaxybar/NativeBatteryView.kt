@@ -13,6 +13,7 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.compat.compatibleName
@@ -141,17 +142,22 @@ object NativeBatteryView {
     @Throws(Exception::class)
     private fun installValidatedObservation(loader: ClassLoader?) {
         if (Build.VERSION.SDK_INT != 37) return
+        val dex = GalaxyBarDexResolvers.resolveNativeBatteryView()
         val owner = Reflect.findClass("androidx.compose.ui.platform.AndroidComposeView", loader)
         val draw =
             Reflect.findClass(
-                "com.android.systemui.battery.view.SamsungBatteryComposeViewKt$\$ExternalSyntheticLambda0",
+                dex?.drawLambdaClass
+                    ?: "com.android.systemui.battery.view.SamsungBatteryComposeViewKt\$\$ExternalSyntheticLambda0",
                 loader,
             )
+        val layoutFieldName = dex?.layoutField ?: "f\$1"
+        val paintFieldName = dex?.paintField ?: "f\$4"
+        val textFieldName = dex?.textField ?: "f\$3"
         // Validate the read-only contracts before installing either callback.
         owner!!.compatibleDeclaredMethod("dispatchDraw", Canvas::class.java)
         draw!!.compatibleDeclaredMethod("invoke", Any::class.java)
-        draw!!.compatibleDeclaredField("f$1")
-        draw!!.compatibleDeclaredField("f$4")
+        draw!!.compatibleDeclaredField(layoutFieldName)
+        draw!!.compatibleDeclaredField(paintFieldName)
         val scope = Reflect.findClass("androidx.compose.ui.graphics.drawscope.DrawScope", loader)
         for (method in scope!!.getMethods()) if (
             method.compatibleName().startsWith("getSize-") &&
@@ -255,8 +261,8 @@ object NativeBatteryView {
                     val view = NativeBatteryView.drawing.get()
                     if (view == null || NativeBatteryView.failed) return
                     try {
-                        val layout = Reflect.getObjectField(p.thisObject!!, "f$1")
-                        val paint: Paint? = Reflect.getObjectField(p.thisObject!!, "f$4") as Paint?
+                        val layout = Reflect.getObjectField(p.thisObject!!, layoutFieldName)
+                        val paint: Paint? = Reflect.getObjectField(p.thisObject!!, paintFieldName) as Paint?
                         val size: Long = NativeBatteryView.drawSize!!.invoke(p!!.args!![0]) as Long
                         val context = Reflect.callMethod(p!!.args!![0]!!, "getDrawContext")
                         val composeCanvas = Reflect.callMethod(context!!, "getCanvas")
@@ -269,7 +275,7 @@ object NativeBatteryView {
                             NativeBatteryView.snapshot(
                                 layout,
                                 paint!!,
-                                Reflect.getObjectField(p.thisObject!!, "f$3").toString(),
+                                Reflect.getObjectField(p.thisObject!!, textFieldName).toString(),
                             )
                         val position = IntArray(2)
                         view.getLocationOnScreen(position)
