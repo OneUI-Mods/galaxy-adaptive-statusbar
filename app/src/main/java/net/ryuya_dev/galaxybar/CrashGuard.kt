@@ -203,6 +203,8 @@ class CrashGuard private constructor(context: Context) {
                                 exit.getTimestamp(),
                                 exit.getReason(),
                                 exit.getStatus(),
+                                exit.getImportance(),
+                                exit.getDescription(),
                             ),
                         )
                 }

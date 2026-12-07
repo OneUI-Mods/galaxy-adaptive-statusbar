@@ -78,6 +78,30 @@ open class CrashLoopStateTest {
         assertTrue(CrashLoopState.abnormal(ApplicationExitInfo.REASON_SIGNALED, 11))
         assertTrue(CrashLoopState.abnormal(ApplicationExitInfo.REASON_INITIALIZATION_FAILURE, 0))
         assertTrue(CrashLoopState.abnormal(ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE, 0))
+        assertFalse(
+            CrashLoopState.abnormal(
+                ApplicationExitInfo.REASON_ANR,
+                0,
+                125,
+                "bg anr: Broadcast of Intent",
+            ),
+        )
+        assertFalse(
+            CrashLoopState.abnormal(
+                ApplicationExitInfo.REASON_ANR,
+                0,
+                230,
+                "Broadcast of Intent",
+            ),
+        )
+        assertTrue(
+            CrashLoopState.abnormal(
+                ApplicationExitInfo.REASON_ANR,
+                0,
+                100,
+                "Input dispatching timed out",
+            ),
+        )
     }
 
     @Test

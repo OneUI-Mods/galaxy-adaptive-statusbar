@@ -7,13 +7,19 @@ import java.util.StringJoiner
 import java.util.TreeSet
 import java.util.function.Consumer
 import kotlin.jvm.JvmField
-import kotlin.jvm.JvmRecord
+import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmStatic
 
 /* Persistent policy only: counts exits of processes in which this module armed its hooks. */
 class CrashLoopState {
-    @JvmRecord
-    data class Exit(val pid: Int, val time: Long, val reason: Int, val signal: Int) {
+    data class Exit(
+        val pid: Int,
+        val time: Long,
+        val reason: Int,
+        val signal: Int,
+        val importance: Int = 0,
+        val description: String? = null,
+    ) {
         override fun toString(): String =
             "Exit[pid=$pid, time=$time, reason=$reason, signal=$signal]"
     }
@@ -69,7 +75,12 @@ class CrashLoopState {
             if (exit!!.reason == ApplicationExitInfo.REASON_UNKNOWN) continue
             launches.remove(exit!!.pid)
             if (
-                CrashLoopState.abnormal(exit!!.reason, exit!!.signal) &&
+                CrashLoopState.abnormal(
+                    exit!!.reason,
+                    exit!!.signal,
+                    exit!!.importance,
+                    exit!!.description,
+                ) &&
                     now - exit!!.time <= CrashLoopState.WINDOW_MS
             )
                 crashes.add(exit!!.time)
@@ -121,11 +132,30 @@ class CrashLoopState {
         const val LIMIT: Int = 3
         const val WINDOW_MS: Long = 120000
 
+        /** `ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE` の定数値。 */
+        const val IMPORTANCE_VISIBLE: Int = 200
+
+        /**
+         * 終了理由がモジュール起因の異常終了に該当するか判定する。
+         *
+         * バックグラウンドブロードキャスト受信中などの非可視 ANR（`bg anr`）は除外する。
+         */
         @JvmStatic
-        fun abnormal(reason: Int, signal: Int): Boolean {
+        @JvmOverloads
+        fun abnormal(
+            reason: Int,
+            signal: Int,
+            importance: Int = 0,
+            description: String? = null,
+        ): Boolean {
+            if (reason == ApplicationExitInfo.REASON_ANR) {
+                val isBackgroundAnr =
+                    importance > IMPORTANCE_VISIBLE ||
+                        description?.trimStart()?.startsWith("bg anr", ignoreCase = true) == true
+                return !isBackgroundAnr
+            }
             return reason == ApplicationExitInfo.REASON_CRASH ||
                 reason == ApplicationExitInfo.REASON_CRASH_NATIVE ||
-                reason == ApplicationExitInfo.REASON_ANR ||
                 reason == ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE ||
                 reason == ApplicationExitInfo.REASON_INITIALIZATION_FAILURE ||
                 (reason == ApplicationExitInfo.REASON_SIGNALED && (signal == 6 || signal == 11))
