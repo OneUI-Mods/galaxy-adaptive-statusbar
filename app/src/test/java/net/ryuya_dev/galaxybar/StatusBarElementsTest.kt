@@ -37,6 +37,8 @@ open class StatusBarElementsTest {
         assertFalse(StatusBarElements.isDedicatedComposeBattery(36, compose, "system_icons", true))
         assertFalse(StatusBarElements.isDedicatedComposeBattery(38, compose, "system_icons", true))
         assertFalse(StatusBarElements.isDedicatedComposeBattery(37, compose, "status_bar", true))
+        // 親ビューにIDが無くリソース名がnullの場合も例外を出さず対象外として扱うこと。
+        assertFalse(StatusBarElements.isDedicatedComposeBattery(37, compose, null, true))
         assertFalse(StatusBarElements.isDedicatedComposeBattery(37, compose, "system_icons", false))
         assertFalse(
             StatusBarElements.isDedicatedComposeBattery(

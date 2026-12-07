@@ -8,7 +8,7 @@ object StatusBarElements {
     fun isDedicatedComposeBattery(
         sdk: Int,
         className: String,
-        parentResource: String,
+        parentResource: String?,
         nativeBatterySibling: Boolean,
     ): Boolean {
         return sdk == 37 &&

@@ -93,25 +93,32 @@ object NativeBatteryView {
 
     @JvmStatic
     fun supports(view: View): Boolean {
-        val patternPrefix0 =
+        if (
             Build.VERSION.SDK_INT != 37 ||
                 view.javaClass.compatibleName() != "androidx.compose.ui.platform.ComposeView"
-        val parent = if (!patternPrefix0) view.getParent() as? ViewGroup else null
-        if (patternPrefix0 || parent == null) return false
-        var nativeSibling: Boolean = false
+        ) {
+            return false
+        }
+        val parent = view.getParent() as? ViewGroup ?: return false
+        // 親ビューのIDが無い場合は即座に除外し、不要な子ビュー走査とNullPointerExceptionを防ぐ。
+        val parentResource = NativeBatteryView.resource(parent)
+        if (parentResource != "system_icons") return false
+        var nativeSibling = false
         for (i in 0 until parent.getChildCount()) {
-            val sibling = parent.getChildAt(i)
+            val sibling = parent.getChildAt(i) ?: continue
             if (
                 sibling.javaClass.compatibleName() ==
                     "com.android.systemui.battery.BatteryMeterView" &&
                     NativeBatteryView.resource(sibling) == "battery"
-            )
+            ) {
                 nativeSibling = true
+                break
+            }
         }
         return StatusBarElements.isDedicatedComposeBattery(
             Build.VERSION.SDK_INT,
             view.javaClass.compatibleName(),
-            NativeBatteryView.resource(parent)!!,
+            parentResource,
             nativeSibling,
         )
     }
@@ -172,38 +179,35 @@ object NativeBatteryView {
             object : HookCallback() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     p.setObjectExtra("battery-draw-previous", NativeBatteryView.drawing.get())
-                    val child: View? = p.thisObject as View?
-                    run {
-                        val parent = child!!.getParent() as? View
-                        if (parent != null && NativeBatteryView.supports(parent)) {
-                            NativeBatteryView.drawing.set(parent)
-                            val entry =
-                                NativeBatteryView.entries.computeIfAbsent(parent) { ignored: View?
-                                    ->
-                                    NativeBatteryView.Entry()
-                                }
-                            entry!!.owner = WeakReference<View?>(child)
-                            val destination: Canvas? = p!!.args!![0] as Canvas?
-                            if (
-                                entry!!.active &&
-                                    !entry!!.recording &&
-                                    !NativeBatteryView.failed &&
-                                    destination!!.isHardwareAccelerated()
-                            ) {
-                                if (entry!!.layer == null)
-                                    entry!!.layer = RenderNode("GalaxyBar native battery")
-                                entry!!
-                                    .layer!!
-                                    .setPosition(0, 0, child!!.getWidth(), child!!.getHeight())
-                                val recording = entry!!.layer!!.beginRecording()
-                                entry!!.recording = true
-                                p.setObjectExtra(
-                                    "battery-render-session",
-                                    NativeBatteryView.Session(entry, destination),
-                                )
-                                p!!.args!![0] = recording
+                    val child = p.thisObject as? View
+                    val parent = child?.getParent() as? View
+                    if (parent != null && NativeBatteryView.supports(parent)) {
+                        NativeBatteryView.drawing.set(parent)
+                        val entry =
+                            NativeBatteryView.entries.computeIfAbsent(parent) { ignored: View? ->
+                                NativeBatteryView.Entry()
                             }
-                        } else NativeBatteryView.drawing.remove()
+                        entry!!.owner = WeakReference<View?>(child)
+                        val destination = p.args?.getOrNull(0) as? Canvas
+                        if (
+                            entry.active &&
+                                !entry.recording &&
+                                !NativeBatteryView.failed &&
+                                destination?.isHardwareAccelerated() == true
+                        ) {
+                            if (entry.layer == null)
+                                entry.layer = RenderNode("GalaxyBar native battery")
+                            entry.layer!!.setPosition(0, 0, child.getWidth(), child.getHeight())
+                            val recording = entry.layer!!.beginRecording()
+                            entry.recording = true
+                            p.setObjectExtra(
+                                "battery-render-session",
+                                NativeBatteryView.Session(entry, destination),
+                            )
+                            p.args!![0] = recording
+                        }
+                    } else {
+                        NativeBatteryView.drawing.remove()
                     }
                 }
 
