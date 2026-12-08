@@ -90,6 +90,28 @@ class CrashLoopState {
         // evidence of a crash: manual restarts may appear in a later observation.
     }
 
+    /**
+     * フック初期化時の例外を通常のクラッシュ時間窓 (120 秒) に計上する。
+     * 一過性の失敗 1 回では永久停止せず、窓内で LIMIT (3 回) に達した場合のみ保護を発動する。
+     */
+    fun recordInitializationFailure(now: Long, reason: String = "hook_initialization"): Boolean {
+        if (now < lastObserved) {
+            crashes.clear()
+        }
+        lastObserved = now
+        crashes.removeIf { t: Long? -> t!! > now || now - t > CrashLoopState.WINDOW_MS }
+        // 同一ミリ秒に連続発生した場合でも未来時刻にせず確実に 1 回ずつ計上する。
+        var stamp = now
+        while (crashes.contains(stamp)) stamp--
+        crashes.add(stamp)
+        while (crashes.size > 32) crashes.pollFirst()
+        if (!blocked && crashes.size >= CrashLoopState.LIMIT) {
+            stop(reason, now)
+            return true
+        }
+        return false
+    }
+
     fun stop(reason: String, now: Long) {
         blocked = true
         cause = reason

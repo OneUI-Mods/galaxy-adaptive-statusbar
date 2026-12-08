@@ -19,10 +19,9 @@ object Android17Hooks {
         device: String?,
         display: String?,
     ): Boolean {
-        // 機種名・ビルド番号縛りは廃止し、Samsung 製 Android 17+ 端末と各機能の契約検証で判定する。
+        // メーカー名・機種名・ビルド番号縛りは廃止し、対象 SDK と各機能のクラス・ライブラリ契約検証で判定する。
         return isCandidate(sdk, manufacturer)
     }
 
-    fun isCandidate(sdk: Int, manufacturer: String?): Boolean =
-        sdk >= 37 && "samsung".equals(manufacturer, ignoreCase = true)
+    fun isCandidate(sdk: Int, manufacturer: String?): Boolean = sdk >= 37
 }

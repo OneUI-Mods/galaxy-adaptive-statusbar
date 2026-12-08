@@ -66,7 +66,13 @@ class MainActivity : AppCompatActivity() {
                 enabledControl!!.setChecked(!blocked && prefs!!.getBoolean("enabled", false))
                 updateTargetControls()
                 guardSummary!!.setText(
-                    getString(if (blocked) R.string.guard_blocked else R.string.guard_note),
+                    getString(
+                        when {
+                            blocked && guardResetting -> R.string.guard_reset_scheduled
+                            blocked -> R.string.guard_blocked
+                            else -> R.string.guard_note
+                        },
+                    ),
                 )
                 if (!blocked) guardResetting = false
                 guardResetControl!!.setEnabled(blocked && !guardResetting)
@@ -732,41 +738,51 @@ class MainActivity : AppCompatActivity() {
         guardResetControl!!.setEnabled(false)
         Thread(
                 Runnable {
-                    var success: Boolean = false
+                    var resetSaved = false
+                    var reloaded = false
                     try {
-                        val saved =
+                        resetSaved =
                             prefs!!
                                 .edit()
                                 .putString("guard_reset_token", UUID.randomUUID().toString())
                                 .putBoolean("enabled", false)
                                 .commit()
-                        check(saved) { "Reset request could not be saved" }
-                        val process =
-                            ProcessBuilder(
-                                    "su",
-                                    "-c",
-                                    if (notificationOnly) "kill -TERM $(pidof com.android.systemui)"
-                                    else "kill -TERM $(pidof com.sec.android.app.launcher) $(pidof com.android.systemui)",
-                                )
-                                .redirectErrorStream(true)
-                                .start()
-                        if (!process.waitFor(15, TimeUnit.SECONDS)) process.destroy()
-                        else success = process.exitValue() == 0
+                        if (resetSaved) {
+                            // 非 root 環境でもトークン保存が成功していればリセット予約自体は完了扱いとする。
+                            runCatching {
+                                val process =
+                                    ProcessBuilder(
+                                            "su",
+                                            "-c",
+                                            if (notificationOnly) "kill -TERM $(pidof com.android.systemui)"
+                                            else "kill -TERM $(pidof com.sec.android.app.launcher) $(pidof com.android.systemui)",
+                                        )
+                                        .redirectErrorStream(true)
+                                        .start()
+                                if (!process.waitFor(15, TimeUnit.SECONDS)) process.destroy()
+                                else reloaded = process.exitValue() == 0
+                            }
+                        }
                     } catch (ignored: Exception) {}
-                    val completed: Boolean = success
+                    val outcome = evaluateGuardResetOutcome(resetSaved, reloaded)
                     runOnUiThread(
                         Runnable {
                             if (isFinishing() || isDestroyed()) return@Runnable
-                            if (!completed) guardResetting = false
-                            guardResetControl!!.setEnabled(!completed)
+                            val reserved = outcome != GuardResetOutcome.SAVE_FAILED
+                            guardResetting = reserved
+                            guardResetControl!!.setEnabled(!reserved)
+                            if (outcome == GuardResetOutcome.SCHEDULED_MANUAL_RESTART) {
+                                guardSummary?.setText(getString(R.string.guard_reset_scheduled))
+                            }
+                            val messageRes =
+                                when (outcome) {
+                                    GuardResetOutcome.RELOADED -> R.string.guard_reloaded
+                                    GuardResetOutcome.SCHEDULED_MANUAL_RESTART -> R.string.guard_reset_scheduled
+                                    GuardResetOutcome.SAVE_FAILED -> R.string.guard_reload_failed
+                                }
                             MaterialAlertDialogBuilder(this)
                                 .setTitle(getString(R.string.guard_title))
-                                .setMessage(
-                                    getString(
-                                        if (completed) R.string.guard_reloaded
-                                        else R.string.guard_reload_failed,
-                                    ),
-                                )
+                                .setMessage(getString(messageRes))
                                 .setPositiveButton(getString(R.string.close), null)
                                 .show()
                         },
@@ -845,5 +861,25 @@ class MainActivity : AppCompatActivity() {
     override fun onPause() {
         handler.removeCallbacks(refresh)
         super.onPause()
+    }
+
+    /** クラッシュ保護リセット実行の結果分類。 */
+    internal enum class GuardResetOutcome {
+        RELOADED,
+        SCHEDULED_MANUAL_RESTART,
+        SAVE_FAILED,
+    }
+
+    companion object {
+        /**
+         * トークン保存と root 再読み込み結果から UI 表示結果を判定する。
+         * トークン保存に成功していれば非 root 環境でも予約成功扱いとし、手動再起動を案内する。
+         */
+        internal fun evaluateGuardResetOutcome(saved: Boolean, reloaded: Boolean): GuardResetOutcome =
+            when {
+                !saved -> GuardResetOutcome.SAVE_FAILED
+                reloaded -> GuardResetOutcome.RELOADED
+                else -> GuardResetOutcome.SCHEDULED_MANUAL_RESTART
+            }
     }
 }

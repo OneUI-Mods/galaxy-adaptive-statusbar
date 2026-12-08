@@ -36,6 +36,7 @@ internal object ChargingMotion {
     private var root = WeakReference<View>(null)
     private var installed = false
     private var enabled = false
+    private var requestedEnabled = false
     private var session: Session? = null
     private var meter: Method? = null
     private var background: Field? = null
@@ -67,6 +68,7 @@ internal object ChargingMotion {
     }
 
     fun configure(value: Boolean) {
+        requestedEnabled = value
         enabled = value && installed
         if (!enabled) cancel()
         state =
@@ -83,7 +85,7 @@ internal object ChargingMotion {
     fun install(loader: ClassLoader?) {
         if (Build.VERSION.SDK_INT != 37 || installed) return
         try {
-            val dex = GalaxyBarDexResolvers.resolveChargingMotion()
+            val dex = GalaxyBarDexResolvers.peekChargingMotion()
             val visibility =
                 Reflect.findClass(
                     dex?.shouldHomeBeVisibleClass
@@ -328,6 +330,7 @@ internal object ChargingMotion {
             )
             installed = true
             state = "off"
+            if (requestedEnabled) configure(true)
             Hooks.log("GalaxyBar: native charging motion ready")
         } catch (error: Throwable) {
             state = "unavailable"
@@ -365,6 +368,7 @@ internal object ChargingMotion {
     }
 
     fun reset() {
+        requestedEnabled = false
         enabled = false
         cancel()
         installed = false

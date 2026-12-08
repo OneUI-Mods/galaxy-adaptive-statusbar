@@ -49,6 +49,7 @@ object PrivacySlide {
     private var applyVisibility: Method? = null
     private var installed: Boolean = false
     private var enabled: Boolean = false
+    private var requestedEnabled: Boolean = false
     private var pending: Boolean = false
     private var replaying: Boolean = false
     private var crowdedFallback: Boolean = true
@@ -91,6 +92,7 @@ object PrivacySlide {
     @JvmStatic
     @JvmOverloads
     fun configure(value: Boolean, fallback: Boolean = PrivacySlide.crowdedFallback) {
+        PrivacySlide.requestedEnabled = value
         PrivacySlide.crowdedFallback = fallback
         if (
             PrivacySlide.enabled &&
@@ -124,7 +126,7 @@ object PrivacySlide {
                     loader,
                 )
             val function = Reflect.findClass("kotlin.jvm.functions.Function1", loader)
-            val dex = GalaxyBarDexResolvers.resolvePrivacySlide()
+            val dex = GalaxyBarDexResolvers.peekPrivacySlide()
             val attributes =
                 Reflect.findClass(
                     dex?.commandQueueCallbackClass
@@ -451,6 +453,9 @@ object PrivacySlide {
             PrivacyDots.install(loader)
             PrivacySlide.installed = true
             PrivacySlide.state = "off"
+            if (PrivacySlide.requestedEnabled) {
+                PrivacySlide.configure(true, PrivacySlide.crowdedFallback)
+            }
         } catch (unavailable: Throwable) {
             PrivacySlide.state = "unavailable"
             Hooks.log("GalaxyBar: privacy slide contract unavailable: " + unavailable)
@@ -649,6 +654,7 @@ object PrivacySlide {
 
     @JvmStatic
     fun reset() {
+        PrivacySlide.requestedEnabled = false
         PrivacySlide.clearReservation()
         PrivacySlide.installed = false
         PrivacyDots.reset()

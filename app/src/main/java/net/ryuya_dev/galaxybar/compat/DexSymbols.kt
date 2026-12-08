@@ -134,8 +134,11 @@ object DexSymbols {
         val uri = Uri.parse("content://${DexKitConfig.MODULE_ID}.dexkit/ready")
         fun read(): Boolean =
             try {
+                // モジュール更新時の道連れ終了を避けるため unstable client 経由で呼び出す。
                 val result =
-                    context.contentResolver.call(uri, "bindings", context.packageName, null)
+                    context.contentResolver.acquireUnstableContentProviderClient(uri)?.use { client ->
+                        client.call("bindings", context.packageName, null)
+                    }
                 if (result?.getInt("moduleVersion") != BuildConfig.VERSION_CODE ||
                     !result.getBoolean("ready")
                 ) false

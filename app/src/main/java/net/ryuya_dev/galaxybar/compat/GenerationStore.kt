@@ -9,8 +9,15 @@ import java.security.MessageDigest
 import java.util.zip.GZIPInputStream
 import java.util.zip.GZIPOutputStream
 
-/** One durable attempt per generation, including misses, interruption and corrupt results. */
-class GenerationStore(private val directory: File) {
+/**
+ * 世代ごとの探索結果を永続化するストア。
+ * 中断 ("interrupted") は上限回数まで自動リトライ回復し、上限到達後はクラッシュループ防止のため停止する。
+ */
+class GenerationStore(
+    private val directory: File,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val staleClaimTimeoutMs: Long = DEFAULT_STALE_CLAIM_TIMEOUT_MS,
+) {
     data class Result(val state: String, val bindings: Map<String, String?> = emptyMap())
 
     fun readExisting(generation: String): Result? {
@@ -40,9 +47,25 @@ class GenerationStore(private val directory: File) {
 
     fun readOrExplore(generation: String, explore: () -> Map<String, String?>): Result =
         locked(generation) { file ->
-            if (file.exists()) return@locked read(file)
-            // Persist the claim before touching native code. An interrupted search is terminal.
-            write(file, Result("interrupted"))
+            var nextAttempt = 1
+            if (file.exists()) {
+                val existing = read(file)
+                if (existing.state != "interrupted") return@locked existing
+                val attempts = existing.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1
+                if (attempts >= MAX_INTERRUPTED_ATTEMPTS) return@locked Result("interrupted")
+                nextAttempt = attempts + 1
+            }
+            // ネイティブコード実行前に試行回数を永続化し、上限到達時は中断状態を確定する。
+            write(
+                file,
+                Result(
+                    "interrupted",
+                    mapOf(
+                        KEY_ATTEMPTS to nextAttempt.toString(),
+                        KEY_CLAIMED_AT to clock().toString(),
+                    ),
+                ),
+            )
             val result =
                 try {
                     Result("ready", explore())
@@ -60,15 +83,33 @@ class GenerationStore(private val directory: File) {
     /** The module owns the file even when native exploration runs in a hooked host process. */
     fun beginExternal(generation: String): ExternalClaim =
         locked(generation) { file ->
+            var nextAttempt = 1
             if (file.exists()) {
                 val result = read(file)
-                return@locked ExternalClaim(
-                    if (result.state == "interrupted") Result("interrupted") else result,
-                    null,
-                )
+                if (result.state != "interrupted") {
+                    return@locked ExternalClaim(result, null)
+                }
+                val attempts = result.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1
+                val claimedAt = result.bindings[KEY_CLAIMED_AT]?.toLongOrNull() ?: 0L
+                val now = clock()
+                val stale = claimedAt == 0L || now < claimedAt || (now - claimedAt) >= staleClaimTimeoutMs
+                if (!stale || attempts >= MAX_INTERRUPTED_ATTEMPTS) {
+                    return@locked ExternalClaim(Result("interrupted"), null)
+                }
+                nextAttempt = attempts + 1
             }
             val token = java.util.UUID.randomUUID().toString()
-            write(file, Result("interrupted", mapOf("claim" to token)))
+            write(
+                file,
+                Result(
+                    "interrupted",
+                    mapOf(
+                        KEY_CLAIM to token,
+                        KEY_ATTEMPTS to nextAttempt.toString(),
+                        KEY_CLAIMED_AT to clock().toString(),
+                    ),
+                ),
+            )
             ExternalClaim(Result("interrupted"), token)
         }
 
@@ -78,11 +119,29 @@ class GenerationStore(private val directory: File) {
             require(result.state in setOf("ready", "failed", "native-unavailable"))
             if (!file.exists()) return@locked false
             val current = read(file)
-            if (current.state != "interrupted" || current.bindings["claim"] != token)
+            if (current.state != "interrupted" || current.bindings[KEY_CLAIM] != token)
                 return@locked false
             write(file, result)
             true
         }
+
+    /** 現在有効な世代集合に含まれない古いキャッシュファイル (.bin / .lock / .tmp) を削除する。 */
+    fun pruneExcept(activeGenerations: Set<String>): Int {
+        if (!directory.isDirectory) return 0
+        val activeDigests = activeGenerations.mapTo(HashSet(activeGenerations.size)) { digest(it) }
+        var removed = 0
+        val entries = directory.listFiles() ?: return 0
+        for (entry in entries) {
+            if (!entry.isFile) continue
+            val name = entry.name
+            val base = name.substringBefore('.')
+            val isManaged = name.endsWith(".bin") || name.endsWith(".lock") || name.endsWith(".tmp")
+            if (isManaged && base !in activeDigests) {
+                if (entry.delete()) removed++
+            }
+        }
+        return removed
+    }
 
     private fun read(file: File): Result =
         try {
@@ -110,7 +169,17 @@ class GenerationStore(private val directory: File) {
     companion object {
         private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         const val MAX_BYTES = 16 * 1024 * 1024
+        const val MAX_INTERRUPTED_ATTEMPTS = 3
+        const val DEFAULT_STALE_CLAIM_TIMEOUT_MS = 30_000L
+        private const val KEY_CLAIM = "claim"
+        private const val KEY_ATTEMPTS = "attempts"
+        private const val KEY_CLAIMED_AT = "claimedAt"
         private const val MAGIC = 0x4f554431
+
+        /** 中断結果が上限回数未満で再試行可能かを判定する。 */
+        fun isRetryableInterrupted(result: Result): Boolean =
+            result.state == "interrupted" &&
+                (result.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1) < MAX_INTERRUPTED_ATTEMPTS
 
         fun digest(value: String): String {
             val bytes =

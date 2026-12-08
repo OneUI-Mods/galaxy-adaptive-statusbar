@@ -18,7 +18,8 @@ class DexKitProvider : ContentProvider() {
     private val discoveryStarts = java.util.concurrent.atomic.AtomicInteger()
 
     override fun onCreate(): Boolean {
-        refresh()
+        // メインスレッドでの PackageManager / ディスク I/O ブロックを避けるため非同期で初期化する。
+        worker.execute { refresh() }
         return true
     }
 
@@ -38,18 +39,17 @@ class DexKitProvider : ContentProvider() {
             val paths = (listOf(info.sourceDir) + info.splitSourceDirs.orEmpty()).map(::File)
             val moduleVersion = c.packageManager.getPackageInfo(c.packageName, 0).longVersionCode
             val key =
-                listOf(
-                        DexKitConfig.SCHEMA,
-                        moduleVersion,
-                        DexKitConfig.PROFILE_HASH,
-                        Build.VERSION.SDK_INT,
-                        Build.FINGERPRINT,
-                        pkg,
-                        version.longVersionCode,
-                        version.lastUpdateTime,
-                    )
-                    .joinToString("|") +
-                    paths.joinToString("|") { "${it.path}:${it.length()}:${it.lastModified()}" }
+                buildIdentityKey(
+                    schema = DexKitConfig.SCHEMA,
+                    moduleVersion = moduleVersion,
+                    profileHash = DexKitConfig.PROFILE_HASH,
+                    sdkInt = Build.VERSION.SDK_INT,
+                    fingerprint = Build.FINGERPRINT,
+                    packageName = pkg,
+                    versionCode = version.longVersionCode,
+                    lastUpdateTime = version.lastUpdateTime,
+                    apkSpecs = paths.map { "${it.path}:${it.length()}:${it.lastModified()}" },
+                )
             key to paths
         } catch (_: Exception) {
             null
@@ -61,9 +61,10 @@ class DexKitProvider : ContentProvider() {
             val (generation, files) = identity(pkg) ?: continue
             if (results[pkg]?.first == generation || generation in pending) continue
             val store = GenerationStore(File(context!!.filesDir, "dexkit-bindings/$pkg"))
-            val cached = store.readExisting(generation)
+            val cached = store.readExisting(generation)?.takeUnless(GenerationStore::isRetryableInterrupted)
             if (cached != null) {
                 results[pkg] = generation to cached
+                store.pruneExcept(setOf(generation))
                 continue
             }
             if (!pending.add(generation)) continue
@@ -96,6 +97,7 @@ class DexKitProvider : ContentProvider() {
                             output
                         }
                     results[pkg] = generation to result
+                    store.pruneExcept(setOf(generation))
                     context!!
                         .contentResolver
                         .notifyChange(
@@ -190,14 +192,20 @@ class DexKitProvider : ContentProvider() {
             } else {
                 val bytes = checkNotNull(request.getByteArray("snapshot"))
                 require(bytes.size <= 512 * 1024)
-                putBoolean(
-                    "saved",
+                val saved =
                     store.finishExternal(
                         generation,
                         checkNotNull(request.getString("token")),
                         GenerationStore.decode(bytes),
-                    ),
-                )
+                    )
+                if (saved) {
+                    // 同一世代に属する全機能キャッシュを保持し、旧世代ファイルのみ掃除する。
+                    val activeFeatureGenerations =
+                        DexKitConfig.FEATURE_PREFIXES.mapTo(HashSet()) { "${source.second}|feature=$it" }
+                    activeFeatureGenerations.add(generation)
+                    store.pruneExcept(activeFeatureGenerations)
+                }
+                putBoolean("saved", saved)
             }
         }
     }
@@ -224,4 +232,29 @@ class DexKitProvider : ContentProvider() {
         selection: String?,
         selectionArgs: Array<String>?,
     ): Int = throw UnsupportedOperationException()
+
+    companion object {
+        /** ターゲットパッケージの世代キーを `|` 区切りで組み立てる。 */
+        internal fun buildIdentityKey(
+            schema: Int,
+            moduleVersion: Long,
+            profileHash: String,
+            sdkInt: Int,
+            fingerprint: String,
+            packageName: String,
+            versionCode: Long,
+            lastUpdateTime: Long,
+            apkSpecs: List<String>,
+        ): String =
+            (listOf(
+                schema.toString(),
+                moduleVersion.toString(),
+                profileHash,
+                sdkInt.toString(),
+                fingerprint,
+                packageName,
+                versionCode.toString(),
+                lastUpdateTime.toString(),
+            ) + apkSpecs).joinToString("|")
+    }
 }

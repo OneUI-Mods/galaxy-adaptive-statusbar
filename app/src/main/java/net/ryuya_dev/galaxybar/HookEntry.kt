@@ -18,6 +18,7 @@ import android.view.ViewTreeObserver.OnGlobalLayoutListener
 import android.widget.ImageView
 import net.ryuya_dev.galaxybar.compat.DexRuntimeCache
 import net.ryuya_dev.galaxybar.compat.DexSymbols
+import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.hook.HookCallback
 import net.ryuya_dev.galaxybar.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxybar.hook.HookCallback.Unhook
@@ -167,8 +168,8 @@ class HookEntry : XposedModule() {
             detach()
             return
         }
-        val canVerifyTargets = Build.VERSION.SDK_INT in 36..37 &&
-            Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        // メーカー名縛りは設けず、対応 SDK とクラス・ライブラリ契約の一致で判定する。
+        val canVerifyTargets = Build.VERSION.SDK_INT >= 36
         if (isLegacyPlatform() && launcher) {
             detach()
             return
@@ -242,8 +243,7 @@ class HookEntry : XposedModule() {
         private fun fullSystemUiContract(loader: ClassLoader?) =
             HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)
 
-        private fun isLegacyPlatform() =
-            Build.VERSION.SDK_INT == 35 && "samsung".equals(Build.MANUFACTURER, ignoreCase = true)
+        private fun isLegacyPlatform() = Build.VERSION.SDK_INT == 35
 
         private fun canInstallSystemUi(loader: ClassLoader?) =
             if (isLegacyPlatform()) loader != null && NotificationIconRepair.supports(loader)
@@ -312,6 +312,8 @@ class HookEntry : XposedModule() {
             engine = null
             disableColors()
             HookRegistry.clear()
+            GalaxyBarDexResolvers.cancelPendingPreparation()
+            NativeBatteryView.resetObservation()
             DexSymbols.cancelPendingPreparation()
             protection?.retire()
             protection = null
@@ -328,6 +330,8 @@ class HookEntry : XposedModule() {
                 HookEntry.engine = null
             }
             HookEntry.disableColors()
+            GalaxyBarDexResolvers.cancelPendingPreparation()
+            NativeBatteryView.resetObservation()
             HookRegistry.clear()
             if (HookEntry.protection != null) HookEntry.protection!!.initializationFailed(error)
             Hooks.log(error!!)
@@ -336,7 +340,9 @@ class HookEntry : XposedModule() {
         @JvmStatic
         @Throws(Throwable::class)
         private fun installHooks(loader: ClassLoader?) {
-            if (fullSystemUiContract(loader)) NativeBatteryView.installObservation(loader)
+            if (fullSystemUiContract(loader) && Build.VERSION.SDK_INT == 37) {
+                scheduleSystemUiDexFeatures(loader)
+            }
             val clock = Reflect.findClass(CLOCK, loader)
             check(View::class.java.isAssignableFrom(clock))
             val layout = clock.getDeclaredMethod("onLayout", Boolean::class.javaPrimitiveType,
@@ -386,8 +392,12 @@ class HookEntry : XposedModule() {
             NotificationIconTintAdapter.install(HookEntry.systemLoader)
             NotificationIconRepair.install(HookEntry.systemLoader)
             NetworkSpeedTintAdapter.install(HookEntry.systemLoader)
-            PrivacySlide.install(HookEntry.systemLoader)
-            ChargingMotion.install(HookEntry.systemLoader)
+            if (Build.VERSION.SDK_INT != 37 || GalaxyBarDexResolvers.isSystemUiPrepared()) {
+                PrivacySlide.install(HookEntry.systemLoader)
+                ChargingMotion.install(HookEntry.systemLoader)
+            } else {
+                scheduleSystemUiDexFeatures(HookEntry.systemLoader)
+            }
             BatteryAdapter.install(HookEntry.systemLoader)
             HookRegistry.hook(
                 ImageView::class.java,
@@ -440,6 +450,30 @@ class HookEntry : XposedModule() {
             BatteryAdapter.reset()
             if (HookEntry.protection != null) HookEntry.protection!!.disarm()
             if (hadHooks) Hooks.log("GalaxyBar: color hooks disabled count=0")
+        }
+
+        /**
+         * Android 17 向けの SystemUI 3 機能（NativeBatteryView / PrivacySlide / ChargingMotion）を
+         * メインスレッド同期スキャンなしで導入する。キャッシュヒット時は即適用、ミス時はバックグラウンド一括解析後に反映する。
+         */
+        private fun scheduleSystemUiDexFeatures(loader: ClassLoader?) {
+            if (loader == null || Build.VERSION.SDK_INT != 37) return
+            if (GalaxyBarDexResolvers.isSystemUiPrepared()) {
+                NativeBatteryView.installObservation(loader)
+                if (HookRegistry.colorCount() != 0) {
+                    PrivacySlide.install(loader)
+                    ChargingMotion.install(loader)
+                }
+                return
+            }
+            GalaxyBarDexResolvers.prepareSystemUiFeaturesAsync {
+                if (systemLoader !== loader || protection?.allowsHooks() == false) return@prepareSystemUiFeaturesAsync
+                NativeBatteryView.installObservation(loader)
+                if (HookRegistry.colorCount() != 0) {
+                    PrivacySlide.install(loader)
+                    ChargingMotion.install(loader)
+                }
+            }
         }
 
         private fun attachRoot(root: View): Boolean {

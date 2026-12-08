@@ -33,12 +33,44 @@ class ExternalClaimTest {
 
     @Test
     fun lostClaimIsTerminalAcrossStoreInstances() = temporary { directory ->
-        assertNotNull(GenerationStore(directory).beginExternal("v1").token)
-        val reopened = GenerationStore(directory).beginExternal("v1")
+        var now = 1_000L
+        val store = GenerationStore(directory, clock = { now }, staleClaimTimeoutMs = 30_000L)
+        assertNotNull(store.beginExternal("v1").token)
+        // 進行中（タイムアウト未満）のクレームは二重発行されない。
+        val reopened = GenerationStore(directory, clock = { now + 5_000L }, staleClaimTimeoutMs = 30_000L)
+            .beginExternal("v1")
         assertNull(reopened.token)
         assertEquals("interrupted", reopened.result.state)
         assertTrue(reopened.result.bindings.isEmpty())
-        assertNotNull(GenerationStore(directory).beginExternal("v2").token)
+        assertNotNull(GenerationStore(directory, clock = { now }).beginExternal("v2").token)
+    }
+
+    @Test
+    fun staleInterruptedExternalClaimRecoversUpToLimit() = temporary { directory ->
+        var now = 1_000L
+        val store = GenerationStore(directory, clock = { now }, staleClaimTimeoutMs = 10_000L)
+        // 1 回目のクレームが放置されてタイムアウトした場合、上限回数まで再発行される。
+        val firstToken = store.beginExternal("stale").token
+        assertNotNull(firstToken)
+
+        now += 15_000L
+        val secondToken = store.beginExternal("stale").token
+        assertNotNull(secondToken)
+        assertNotEquals(firstToken, secondToken)
+
+        now += 15_000L
+        val thirdToken = store.beginExternal("stale").token
+        assertNotNull(thirdToken)
+
+        // 上限回数 (3 回) に到達した後はタイムアウトしても再発行しない。
+        now += 15_000L
+        val fourth = store.beginExternal("stale")
+        assertNull(fourth.token)
+        assertEquals("interrupted", fourth.result.state)
+
+        // 3 回目の有効トークンで完了報告すれば正常に ready へ確定できる。
+        assertTrue(store.finishExternal("stale", thirdToken!!, GenerationStore.Result("ready", mapOf("k" to "v"))))
+        assertEquals("ready", store.beginExternal("stale").result.state)
     }
 
     @Test

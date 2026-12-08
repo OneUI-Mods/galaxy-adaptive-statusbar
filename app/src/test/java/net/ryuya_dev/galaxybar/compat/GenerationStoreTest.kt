@@ -65,12 +65,41 @@ class GenerationStoreTest {
     }
 
     @Test
+    fun interruptionRetriesUpToLimitAndCanRecover() = temporary { dir ->
+        val store = GenerationStore(dir)
+        // 1 回目・2 回目の中断後は再試行で回復できる。
+        repeat(2) {
+            try {
+                store.readOrExplore("recover") { throw AssertionError("simulated abrupt termination") }
+            } catch (_: AssertionError) {}
+        }
+        val recovered = store.readOrExplore("recover") { mapOf("ok" to "yes") }
+        assertEquals("ready", recovered.state)
+        assertEquals("yes", recovered.bindings["ok"])
+    }
+
+    @Test
     fun interruptionClaimPreventsCrashLoop() = temporary { dir ->
         val store = GenerationStore(dir)
-        try {
-            store.readOrExplore("v1") { throw AssertionError("simulated abrupt termination") }
-        } catch (_: AssertionError) {}
+        // 上限回数 (3 回) 連続で中断した場合はそれ以上再試行せず停止する。
+        repeat(GenerationStore.MAX_INTERRUPTED_ATTEMPTS) {
+            try {
+                store.readOrExplore("v1") { throw AssertionError("simulated abrupt termination") }
+            } catch (_: AssertionError) {}
+        }
         assertEquals("interrupted", store.readOrExplore("v1") { error("must not retry") }.state)
+        assertFalse(GenerationStore.isRetryableInterrupted(store.readExisting("v1")!!))
+    }
+
+    @Test
+    fun pruneExceptRemovesOnlyStaleGenerationFiles() = temporary { dir ->
+        val store = GenerationStore(dir)
+        store.readOrExplore("old-gen") { mapOf("a" to "1") }
+        store.readOrExplore("current-gen") { mapOf("b" to "2") }
+        val removed = store.pruneExcept(setOf("current-gen"))
+        assertTrue(removed >= 1)
+        assertNull(store.readExisting("old-gen"))
+        assertEquals("2", store.readExisting("current-gen")?.bindings?.get("b"))
     }
 
     @Test

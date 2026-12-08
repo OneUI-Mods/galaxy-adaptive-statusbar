@@ -15,10 +15,12 @@ open class HookCompatibilityTest {
         assertTrue(HookCompatibility.supports(37, "samsung", "SM-S948Q", "m3q", Android17Hooks.BZJC_BUILD))
         assertTrue(HookCompatibility.supports(37, "samsung", "SM-S948Q", "m3q", "CP2A.260605.016.S948QOPS1BZK6"))
         assertTrue(HookCompatibility.supports(37, "samsung", "other", "other", "future-ota-build"))
-        assertFalse(HookCompatibility.supports(37, "other", "SM-S948Q", "m3q", Android17Hooks.BUILD))
-        assertFalse(HookCompatibility.supports(36, "other", "SM-S948Q", "m3q", Android16Hooks.BUILD))
+        // メーカー名縛り撤廃後は他メーカー名でも対象 SDK なら契約検証へ進める。
+        assertTrue(HookCompatibility.supports(37, "other", "SM-S948Q", "m3q", Android17Hooks.BUILD))
+        assertTrue(HookCompatibility.supports(36, "other", "SM-S948Q", "m3q", Android16Hooks.BUILD))
         assertTrue(Android17Hooks.isCandidate(37, "Samsung"))
-        assertFalse(Android17Hooks.isCandidate(37, "other"))
+        assertTrue(Android17Hooks.isCandidate(37, "other"))
+        assertFalse(Android17Hooks.isCandidate(36, "Samsung"))
     }
 
     @Test

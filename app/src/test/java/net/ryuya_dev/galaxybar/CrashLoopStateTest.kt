@@ -383,6 +383,61 @@ open class CrashLoopStateTest {
         assertFalse(host.blocked)
     }
 
+    @Test
+    open fun initializationFailureRequiresThreeEventsWithinWindowBeforeLatching() {
+        val state = CrashLoopStateTest.fresh()
+        // 1〜2 回目の一過性例外では永久停止しない。
+        assertFalse(state.recordInitializationFailure(2_000L))
+        assertFalse(state.blocked)
+        assertEquals(1, state.crashes.size)
+
+        assertFalse(state.recordInitializationFailure(3_000L))
+        assertFalse(state.blocked)
+        assertEquals(2, state.crashes.size)
+
+        // 120 秒以内に 3 回目が発生した時点で保護が発動する。
+        assertTrue(state.recordInitializationFailure(4_000L))
+        assertTrue(state.blocked)
+        assertEquals("hook_initialization", state.cause)
+    }
+
+    @Test
+    open fun initializationFailureExpiresOutsideWindow() {
+        val state = CrashLoopStateTest.fresh()
+        assertFalse(state.recordInitializationFailure(2_000L))
+        assertFalse(state.recordInitializationFailure(3_000L))
+        // 120 秒超経過した後は古い記録が期限切れとなりブロックされない。
+        assertFalse(state.recordInitializationFailure(130_000L))
+        assertFalse(state.blocked)
+        assertEquals(1, state.crashes.size)
+    }
+
+    @Test
+    open fun sameMillisecondInitializationFailuresAreAllCounted() {
+        val state = CrashLoopStateTest.fresh()
+        assertFalse(state.recordInitializationFailure(5_000L))
+        assertFalse(state.recordInitializationFailure(5_000L))
+        assertTrue(state.recordInitializationFailure(5_000L))
+        assertTrue(state.blocked)
+        assertEquals(3, state.crashes.size)
+    }
+
+    @Test
+    open fun guardResetOutcomeTreatsNonRootSavedTokenAsScheduled() {
+        assertEquals(
+            MainActivity.GuardResetOutcome.RELOADED,
+            MainActivity.evaluateGuardResetOutcome(saved = true, reloaded = true),
+        )
+        assertEquals(
+            MainActivity.GuardResetOutcome.SCHEDULED_MANUAL_RESTART,
+            MainActivity.evaluateGuardResetOutcome(saved = true, reloaded = false),
+        )
+        assertEquals(
+            MainActivity.GuardResetOutcome.SAVE_FAILED,
+            MainActivity.evaluateGuardResetOutcome(saved = false, reloaded = false),
+        )
+    }
+
     companion object {
         @JvmStatic
         private fun fresh(): CrashLoopState {

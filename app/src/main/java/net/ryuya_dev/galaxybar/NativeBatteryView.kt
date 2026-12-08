@@ -36,6 +36,7 @@ import kotlin.math.min
 object NativeBatteryView {
     private val drawing: ThreadLocal<View?> = ThreadLocal<View?>()
     @Volatile private var observation: String = "waiting for native draw"
+    private var observationInstalled: Boolean = false
     private var failed: Boolean = false
     @Volatile private var effectState: String = "native"
     private var drawSize: Method? = null
@@ -136,8 +137,10 @@ object NativeBatteryView {
 
     @JvmStatic
     fun installObservation(loader: ClassLoader?) {
+        if (NativeBatteryView.observationInstalled) return
         try {
             NativeBatteryView.installValidatedObservation(loader)
+            if (Build.VERSION.SDK_INT == 37) NativeBatteryView.observationInstalled = true
         } catch (error: Exception) {
             NativeBatteryView.failed = true
             NativeBatteryView.observation =
@@ -145,11 +148,21 @@ object NativeBatteryView {
         }
     }
 
+    /** ホットリロードまたはフック停止時に観測フックの登録状態を初期化する。 */
+    @JvmStatic
+    fun resetObservation() {
+        NativeBatteryView.observationInstalled = false
+        NativeBatteryView.failed = false
+        NativeBatteryView.drawSize = null
+        for (view in NativeBatteryView.entries.keys.toList()) NativeBatteryView.restore(view)
+        NativeBatteryView.entries.clear()
+    }
+
     @JvmStatic
     @Throws(Exception::class)
     private fun installValidatedObservation(loader: ClassLoader?) {
         if (Build.VERSION.SDK_INT != 37) return
-        val dex = GalaxyBarDexResolvers.resolveNativeBatteryView()
+        val dex = GalaxyBarDexResolvers.peekNativeBatteryView()
         val owner = Reflect.findClass("androidx.compose.ui.platform.AndroidComposeView", loader)
         val draw =
             Reflect.findClass(
