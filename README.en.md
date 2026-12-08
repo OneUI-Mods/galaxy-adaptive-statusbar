@@ -1,6 +1,6 @@
 # Galaxy Adaptive Bar
 
-Installation requires Android 15 (API 35) or later. Galaxy devices running Android 16 use a separate compatibility profile.
+Installation requires Android 15 (API 35) or later.
 
 [日本語](README.md) · English
 
@@ -28,7 +28,9 @@ Hook initialization that needs settings or cached discovery results waits for th
 
 ## Requirements
 
-Physical-device coverage is Galaxy S26 Ultra (SM-S948Q), Android 17 / One UI 9 (BZI9). A supported root environment and Vector with libxposed API 102 are required. On other Galaxy builds, SystemUI and One UI Home are enabled independently when their required class and member signatures match.
+Android 15 / One UI 7 supports notification icon repair (letters or monochrome) in SystemUI. Adaptive colors and launcher integration require Android 16 or later.
+
+No hardcoded device, build, or launcher version locks are enforced. A supported root environment and Vector with libxposed API 102 are required on Galaxy devices; SystemUI and One UI Home hooks are enabled independently whenever their required class, method, and field signatures match.
 
 ## Installation and updates
 
@@ -43,7 +45,7 @@ When capture becomes expensive, the module automatically lengthens its update in
 
 Validation focuses on portrait orientation and a single display. Landscape, split screen, DeX, and every Home Up effect are not guaranteed. A clock format whose date/time boundaries cannot be identified is treated as one part. Protected screens and backgrounds that cannot be analyzed use stock colors. Background images are saved only when diagnostic saving is explicitly enabled.
 
-Turn off the app's switches to stop its features. To remove hooks completely, disable the module in Vector and reload the target processes. Repeated crashes activate protection for the affected target. Resolve the cause before resetting protection in the app.
+Turn off the app's switches to stop its features. To remove hooks completely, disable the module in Vector and reload the target processes. Repeated crashes activate per-target crash protection. Background ANRs are excluded to avoid false positives, protection resets automatically on version changes, and you can manually clear protection in the app after resolving the cause.
 
 ## Development and licenses
 
@@ -61,9 +63,7 @@ Enable **Keep the status bar visible during charging animation** under **Adjustm
 
 Handling of certain whitespace and empty strings in per-character color analysis and saved-data reading has been restored to the previous behavior.
 
-## Compatibility
-
-Android 15 / One UI 7 supports notification icon repair (letters or monochrome) in SystemUI. Adaptive colors and launcher integration require Android 16 or later. after updates
+## Compatibility after updates
 
 After a target-app update, open this module once to finish preparation, then reopen the target app. Discovery results are stored in each module's own app data and are not rescanned when nothing changes. No other OneUI Mods app is required. Features stop applying when a unique compatible target cannot be confirmed. Compatibility with every future OS or app update is not guaranteed.
 
