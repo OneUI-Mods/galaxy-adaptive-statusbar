@@ -6,4 +6,11 @@
   <style name="TonalActionTheme" parent="">
     <item name="materialButtonStyle">@style/Widget.Material3.Button.TonalButton</item>
   </style>
+  <style name="FilterChipTheme" parent="">
+    <item name="chipStyle">@style/Widget.Material3.Chip.Filter</item>
+  </style>
+  <style name="SegmentedButtonTheme" parent="">
+    <item name="materialButtonStyle">@style/Widget.Material3.Button.OutlinedButton</item>
+    <item name="materialButtonOutlinedStyle">@style/Widget.Material3.Button.OutlinedButton</item>
+  </style>
 </resources>

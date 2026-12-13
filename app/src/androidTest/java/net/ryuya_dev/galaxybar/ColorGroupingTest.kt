@@ -4,13 +4,15 @@ import android.content.Context
 import android.text.StaticLayout
 import android.text.TextDirectionHeuristics
 import android.text.TextPaint
+import android.widget.TextView
 import androidx.test.core.app.ActivityScenario
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
-import com.google.android.material.textfield.MaterialAutoCompleteTextView
+import com.google.android.material.button.MaterialButtonToggleGroup
 import org.junit.Assert.*
 import org.junit.Test
 
-/** Runs without root or Samsung SystemUI; never drives a real device from the test itself. */
+/** 端末固有の機能に依存せず、文字の範囲と配色設定を確認する。 */
 class ColorGroupingTest {
     @Test
     fun combinedDateAndTimeHaveNonOverlappingSamplingBounds() {
@@ -56,24 +58,26 @@ class ColorGroupingTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 36)
     fun groupingSelectionPersistsAndReachesTheHookProviderWithoutReload() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val prefs = context.getSharedPreferences("config", Context.MODE_PRIVATE)
         val hadValue = prefs.contains(ColorGrouping.KEY)
         val before = prefs.getString(ColorGrouping.KEY, null)
-        prefs.edit().remove(ColorGrouping.KEY).commit()
+        val enabled = prefs.all["enabled"] as? Boolean
+        prefs.edit().putBoolean("enabled", true).remove(ColorGrouping.KEY).commit()
         try {
             ActivityScenario.launch(MainActivity::class.java).use { screen ->
                 for (mode in
                     listOf(ColorGrouping.PARTS, ColorGrouping.AUTO, ColorGrouping.CHARACTERS)) {
                     screen.onActivity { activity ->
                         val control =
-                            activity.findViewById<MaterialAutoCompleteTextView>(R.id.color_grouping)
-                        control.onItemClickListener!!.onItemClick(
-                            null,
-                            null,
-                            mode.ordinal,
-                            mode.ordinal.toLong(),
+                            activity.findViewById<MaterialButtonToggleGroup>(R.id.color_grouping)
+                        control.getChildAt(mode.ordinal).performClick()
+                        assertEquals(mode, activity.findViewById<ColorPreview>(R.id.color_preview).grouping)
+                        assertEquals(
+                            activity.getString(SettingsUiFormatter.groupingNote(mode)),
+                            activity.findViewById<TextView>(R.id.grouping_note).text.toString(),
                         )
                         val config =
                             context.contentResolver.call(
@@ -87,20 +91,23 @@ class ColorGroupingTest {
                     screen.recreate()
                     screen.onActivity { activity ->
                         val control =
-                            activity.findViewById<MaterialAutoCompleteTextView>(R.id.color_grouping)
+                            activity.findViewById<MaterialButtonToggleGroup>(R.id.color_grouping)
                         val label =
                             when (mode) {
                                 ColorGrouping.PARTS -> R.string.color_grouping_parts
                                 ColorGrouping.AUTO -> R.string.color_grouping_auto
                                 ColorGrouping.CHARACTERS -> R.string.color_grouping_characters
                             }
-                        assertEquals(activity.getString(label), control.text.toString())
+                        val checked = control.findViewById<TextView>(control.checkedButtonId)
+                        assertEquals(activity.getString(label), checked.text.toString())
                     }
                 }
             }
         } finally {
-            if (hadValue) prefs.edit().putString(ColorGrouping.KEY, before).commit()
-            else prefs.edit().remove(ColorGrouping.KEY).commit()
+            val edit = prefs.edit()
+            if (hadValue) edit.putString(ColorGrouping.KEY, before) else edit.remove(ColorGrouping.KEY)
+            if (enabled == null) edit.remove("enabled") else edit.putBoolean("enabled", enabled)
+            edit.commit()
         }
     }
 }

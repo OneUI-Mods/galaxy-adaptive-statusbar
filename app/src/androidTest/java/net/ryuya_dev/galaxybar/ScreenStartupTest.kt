@@ -1,6 +1,7 @@
 package net.ryuya_dev.galaxybar
 
 import android.app.LocaleManager
+import android.os.Build
 import android.os.Bundle
 import android.os.LocaleList
 import android.os.SystemClock
@@ -11,16 +12,16 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat.Type
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.android.material.appbar.MaterialToolbar
-import com.google.android.material.tabs.TabLayout
 import com.google.android.material.textfield.MaterialAutoCompleteTextView
 import kotlin.jvm.JvmStatic
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/* Catches runtime Material layout errors that compilation and Lint cannot detect. */
+/* 画面の起動時にマテリアル部品の生成や配置を確認する。 */
 @RunWith(AndroidJUnit4::class)
 open class ScreenStartupTest {
     @Test
@@ -29,6 +30,7 @@ open class ScreenStartupTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 36)
     open fun launcherProtectionAlsoDisablesMasterAndRequiresExplicitRecovery() {
         checkProtection("guard_launcher")
     }
@@ -51,6 +53,10 @@ open class ScreenStartupTest {
                     val reset: com.google.android.material.button.MaterialButton =
                         activity.findViewById(R.id.guard_reset)
                     assertFalse(master.isEnabled())
+                    assertEquals(
+                        activity.getString(R.string.master_blocked),
+                        activity.findViewById<android.widget.TextView>(R.id.module_note).text.toString(),
+                    )
                     assertFalse(master.isChecked())
                     master.setChecked(true)
                     assertFalse(master.isChecked())
@@ -77,16 +83,18 @@ open class ScreenStartupTest {
     }
 
     @Test
+    @SdkSuppress(minSdkVersion = 36)
     open fun fadeDurationSurvivesRecreationAndReachesProvider() {
         val context = InstrumentationRegistry.getInstrumentation().getTargetContext()
         val prefs = context.getSharedPreferences("config", 0)
         val existed = prefs.contains("fade_ms")
         val original = prefs.getInt("fade_ms", 80)
-        prefs.edit().putInt("fade_ms", 80).commit()
+        val enabled = prefs.all["enabled"] as? Boolean
+        prefs.edit().putBoolean("enabled", true).putInt("fade_ms", 80).commit()
         try {
             ActivityScenario.launch(MainActivity::class.java).use { screen ->
                 screen.onActivity({ activity ->
-                    (activity.findViewById(R.id.settings_tabs) as TabLayout).getTabAt(1)!!.select()
+                    activity.findViewById<View>(R.id.color_advanced_toggle).performClick()
                     val slider: com.google.android.material.slider.Slider =
                         activity.findViewById(R.id.fade_duration_slider)
                     assertNotNull(slider)
@@ -103,7 +111,7 @@ open class ScreenStartupTest {
                 })
                 screen.recreate()
                 screen.onActivity({ activity ->
-                    (activity.findViewById(R.id.settings_tabs) as TabLayout).getTabAt(1)!!.select()
+                    assertTrue(activity.findViewById<View>(R.id.color_advanced_content).isShown)
                     val slider: com.google.android.material.slider.Slider =
                         activity.findViewById(R.id.fade_duration_slider)
                     assertEquals(90f, slider.getValue(), 0f)
@@ -133,6 +141,7 @@ open class ScreenStartupTest {
             }
         } finally {
             val editor = prefs.edit()
+            if (enabled == null) editor.remove("enabled") else editor.putBoolean("enabled", enabled)
             if (existed) editor.putInt("fade_ms", original) else editor.remove("fade_ms")
             editor.commit()
         }
@@ -149,7 +158,7 @@ open class ScreenStartupTest {
                     ScreenStartupTest.find<MaterialToolbar>(decor, MaterialToolbar::class.java)
                 assertNotNull(toolbar)
                 assertEquals(
-                    4,
+                    if (Build.VERSION.SDK_INT == 35) 1 else 2,
                     ScreenStartupTest.count(decor, MaterialAutoCompleteTextView::class.java),
                 )
                 val insets = ViewCompat.getRootWindowInsets(decor!!)

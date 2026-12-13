@@ -14,7 +14,7 @@ import java.util.ArrayList
 import kotlin.math.max
 import kotlin.math.min
 
-/* Fixed navigation, with independent scrolling and saved positions for every page. */
+/** タブを固定し、各ページのスクロール位置を個別に復元する。 */
 class SettingsTabs
 constructor(
     context: Context,
@@ -57,7 +57,7 @@ constructor(
         scroll.setFillViewport(true)
         val body = LinearLayout(context)
         body.setOrientation(LinearLayout.VERTICAL)
-        val padding = Math.round(20 * context.getResources().getDisplayMetrics().density)
+        val padding = Math.round(16 * context.getResources().getDisplayMetrics().density)
         body.setPadding(padding, padding, padding, padding)
         scroll.addView(
             body,

@@ -1,71 +1,82 @@
 # Galaxy Adaptive Bar
 
-Installation requires Android 15 (API 35) or later.
+[日本語](README.md) · [English](README.en.md)
 
-[日本語](README.md) · English
+Galaxy Adaptive Bar is a Vector module that switches Galaxy status bar text and icons between black and white to keep them readable against changing backgrounds.
 
-A Vector module that keeps the Galaxy status bar readable against its background. Choose per-character coloring, per-part coloring, or automatic selection, or return to the normal status-bar appearance.
-
-## Automatic startup after boot
-
-You can turn automatic startup on or off in the **About** tab. It defaults to on and keeps your previous choice. Only the features you selected resume at startup. Your master switch, permissions, and lock screen restrictions stay the same. If automatic startup is off, your settings still apply when you open a supported app.
-
-## First unlock after boot
-
-Your settings take effect the first time you unlock your phone after a restart. You do not need to set anything up again when you lock the screen.
-
-## Features
-
-- Use the master switch at the top of **Colors** or **Adjustments** to turn adaptive colors and all adjustments on or off together. Both tabs show the same setting immediately.
-- Choose **Per character**, **Per part**, or **Automatic** under coloring granularity. Per-part mode gives the date and time their own uniform colors, even when they share one display area. Automatic mode normally keeps each part uniform and switches only portions that become more readable with per-character coloring. It waits for the background to settle before returning to whole parts, reducing repeated changes while moving a map or photo. The default remains per-character coloring; setting changes apply immediately.
-- Automatic black/white colors, adjustable fade duration, refresh rate, and background-analysis method.
-- Follow One UI Home's app opening, closing, and recent-app transitions, including gesture reversals.
-- Independently enable coloring for the clock, notifications, connectivity indicators, and battery.
-- On Android 16 or later, go to **Adjustments** → **Battery display** to choose icon-only mode separately for the status bar (home, apps, and lock screen) and the quick panel. For example, turn on **Status bar: icon only** and leave **Quick panel: icon only** off to see the percentage only when you pull down the quick panel or notification shade. Charging and power-saving icons appear in the center of the gauge.
-- The battery percentage and icons inside the gauge adjust to both the background and the fill color for better contrast.
-- Color the notification-overflow dot using the notification-icon setting.
-- Color Android 17's network-speed indicator and adjust the spacing between its number and unit.
-- On Android 17, move the right-side icons alongside camera/microphone indicators. Preserve the original indicator transformation while making the circular green dot slightly larger, with an option to fall back to the stock layout when space is insufficient. Icons also move smoothly when the usage indicator becomes a green dot.
-- Stop capture while the screen is off or locked; per-target crash protection and restoration after startup.
-- Material 3 settings and a searchable license list.
+**Turn off “Enable Galaxy Adaptive Bar” at the top of any tab to restore the stock status bar.** Your choices are saved. Turn it back on to edit **Colors** and **Display & motion** again.
 
 ## Requirements
 
-Android 15 / One UI 7 supports notification icon repair (letters or monochrome) in SystemUI. Adaptive colors and launcher integration require Android 16 or later.
+You need a rooted Galaxy device and a version of Vector that supports libxposed API 102.
 
-You need a rooted Galaxy device and Vector with libxposed API 102 support. Available features may vary between SystemUI and One UI Home.
+| System | Available features |
+| --- | --- |
+| Android 15 / One UI 7 | Notification icon repair. The three tabs are Colors, Status, and About. |
+| Android 16 / One UI 8 | Adaptive colors, notification icon repair, battery percentage controls, and One UI Home animation support |
+| Android 17 / One UI 9 | All Android 16 features, plus charging animation options, camera and microphone indicator motion, and network speed line spacing |
 
 ## Installation and updates
 
-1. Install the signed release APK from [Releases](https://github.com/OneUI-Mods/galaxy-adaptive-statusbar/releases). Updates to the same package install in place and preserve settings.
-2. Enable the module in Vector and select SystemUI and One UI Home as targets.
-3. Reload the target processes after initial installation or an APK update. [Galaxy Reload](https://github.com/OneUI-Mods/galaxy-reload) can reload SystemUI. Depending on the reload method, you may need to unlock the phone afterward.
-4. Turn on **Enable Galaxy Adaptive Bar** at the top of **Colors** or **Adjustments**, then choose the features you want. On One UI 7, use **Colors**. Ordinary setting changes do not require a reload.
+1. Install the signed APK from [Releases](https://github.com/OneUI-Mods/galaxy-adaptive-statusbar/releases). Install updates over the existing app to keep your settings.
+2. Enable the module in Vector and select SystemUI and One UI Home. On One UI 7, select SystemUI only.
+3. After installing or updating, open the app once and reload the selected apps. You can use [Galaxy Reload](https://github.com/OneUI-Mods/galaxy-reload) for SystemUI. You may need to unlock your phone afterward.
+4. Turn on the master switch above the tabs. Ordinary setting changes take effect without a reload.
 
-## Limitations and disabling
+If a feature stops working after a system or app update, open Galaxy Adaptive Bar, wait for setup to finish, then reopen the affected app. No other OneUI Mods app is required.
 
-When capture becomes expensive, the module automatically lengthens its update interval. The configured rate is an upper limit: under load, colors may update more slowly to reduce interference with screen rendering.
+## Colors
 
-Validation focuses on portrait orientation and a single display. Landscape, split screen, DeX, and every Home Up effect are not guaranteed. A clock format whose date/time boundaries cannot be identified is treated as one part. Protected screens and backgrounds that cannot be analyzed use stock colors. Background images are saved only when diagnostic saving is explicitly enabled.
+On One UI 7, choose **App name letters** or **Monochrome icon** here to repair notification icons. On Android 16 and later, this setting is under **Display & motion**.
 
-Turn off **Enable Galaxy Adaptive Bar** to restore the stock status bar. Your individual settings are preserved. To disable the module completely, turn it off in Vector and reload the target processes.
+On Android 16 and later, tap the preview to open test backgrounds. Try a white, black, split, or striped background and check the actual clock and icons at the top of the screen.
 
-Repeated crashes activate per-target crash protection. Background ANRs are excluded to avoid false positives, protection resets automatically on version changes, and you can manually clear protection in the app after resolving the cause.
+- **By character** is the default. Each character in the date and time adapts to the background behind it.
+- **By part** gives the date and time one color each. If your clock format has no recognizable boundary, the whole display uses one color.
+- **Auto** switches to individual character colors only where that improves readability. It returns to one color per part once the background settles.
 
-## Development and licenses
+Under **Items to color**, select the date and time, notification icons, network and status icons, or battery and percentage independently. The notification overflow dot follows the notification icon setting. The percentage and charging symbol also adapt to the battery fill.
 
-Build instructions, architecture, and verification are in the [developer guide (Japanese)](docs/development.md). Report problems through [Issues](https://github.com/OneUI-Mods/galaxy-adaptive-statusbar/issues), including the device, OS and target-app versions, and reproduction steps.
+Open **Advanced settings** to change the fade duration, maximum update rate, background analysis, and flicker reduction. The current values stay visible when you close the section. The experimental 30 Hz option uses more power. Background sampling pauses when the screen is off or locked. Static backgrounds and power saving mode limit updates to 5 Hz. Updates may slow further under heavy load.
 
-See [LICENSE](LICENSE) for the app's license and the in-app or bundled third-party notices for dependencies. This is not an official Samsung app.
+## Display & motion
+
+### Battery
+
+Select where to hide the percentage. **To keep only the icon in the status bar and see the number when you pull down the panel, select “Status bar” only.** The summary below the choices updates immediately.
+
+- **Status bar** covers the home screen, apps, and lock screen.
+- **Quick panel** covers the headers of the quick panel and notification shade.
+- In icon-only mode, charging and power saving symbols appear in the center of the gauge.
+
+On Android 17, **Show the status bar during the charging animation** is on by default. The clock and notifications remain visible while nearby icons move with the expanding and shrinking battery. Changes apply to the next charging animation.
+
+### Animations and motion
+
+The status bar can follow One UI Home when opening or closing apps, entering Recents, or reversing a gesture. Home Up adjustments are supported.
+
+On Android 17 in portrait, you can move icons aside for the camera and microphone indicators and slightly enlarge the green dot. If you turn off the fallback to the stock layout when space is tight, icons may overlap the clock or notifications.
+
+### Icons and network speed
+
+Choose how to repair notification icons. On Android 17, select **Network and status icons** in **Colors** to apply your preferred spacing between the network speed number and unit. Check the preview as you adjust it, or tap **Use standard spacing** to reset it.
+
+## Status and troubleshooting
+
+Check the module status and root access in **Status**. Open **Detailed status** to select and copy the report. On Android 16 and later, **Developer and testing tools** lets you open test backgrounds or alternate the clock between black and white. Background images are saved only when you explicitly enable diagnostic saving.
+
+If the master switch is unavailable and shows a crash protection warning, resolve the cause before resetting protection under **Status → Crash protection**. Automatic reload requires root access. If the reset is pending, restart your phone. Turn the master switch back on once the reset is complete. To disable the module completely, turn it off in Vector and reload the selected apps.
+
+## About
+
+Under **App settings**, choose the app language, theme, and automatic startup behavior. Automatic startup is on by default and prepares your saved settings after the first unlock following a restart. If you turn it off, your settings still apply when a supported app opens. Your master switch, permissions, and lock screen restrictions stay the same.
+
+## Limitations and support
+
+Galaxy Adaptive Bar works best on a single display in portrait. Landscape, split screen, DeX, and some Home Up effects may behave differently. Protected screens and backgrounds that cannot be analyzed use stock colors. System or app updates may affect compatibility.
+
+Report problems in [Issues](https://github.com/OneUI-Mods/galaxy-adaptive-statusbar/issues) with your device model, OS and app versions, and steps to reproduce the problem.
+
+See the [app license](LICENSE) and the searchable third-party licenses in **About**. Galaxy Adaptive Bar is an independent project unaffiliated with Samsung.
 
 [OneUI Mods app catalog](https://github.com/OneUI-Mods)
-
-### Charging animation (Android 17)
-
-Enable **Keep the status bar visible during charging animation** under **Adjustments** to show the clock, notifications, and connectivity indicators while preserving the original charging animation. Neighboring icons move left with the enlarged battery indicator and return as it shrinks. The return to the normal battery matches position and size, with a smooth fade handing over the percentage display. This option defaults to ON; changes apply from the next charging animation.
-
-## Compatibility after updates
-
-After an update, open this module once to finish setup, then reopen the updated app. No other OneUI Mods app is required. Some features may become unavailable after an OS or app update.
-
-[Build environment / ビルド環境](docs/build-environment.md)

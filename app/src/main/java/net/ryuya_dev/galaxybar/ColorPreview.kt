@@ -11,7 +11,7 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.view.View
 
-/* An illustrative background sample; it never displays real notifications or device data. */
+/** 端末の通知や実際のデータを使わず、配色例を描く。 */
 class ColorPreview(context: Context?) : View(context) {
     private val paint: Paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val clip: Path = Path()
@@ -29,7 +29,7 @@ class ColorPreview(context: Context?) : View(context) {
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
-        val d = getResources().getDisplayMetrics().density
+        val d = minOf(resources.displayMetrics.density, width / 288f)
         val w = getWidth().toFloat()
         val h = getHeight().toFloat()
         clip.reset()
