@@ -489,6 +489,9 @@ class MainActivity : AppCompatActivity() {
             prefs.edit { putInt("ui_theme", themes[index]) }
             AppCompatDelegate.setDefaultNightMode(themes[index])
         }
+        ui.divider(settings)
+        settings.addView(materialYouSetting(), -1, -2)
+
         val about = ui.card(parent, R.string.about_title)
         ui.note(about).text = getString(R.string.version, BuildConfig.VERSION_NAME)
         ui.button(about, R.string.about) { startActivity(Intent(this, AboutActivity::class.java)) }

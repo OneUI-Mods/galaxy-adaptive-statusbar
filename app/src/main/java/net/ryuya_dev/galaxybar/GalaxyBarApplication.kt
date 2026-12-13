@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.UserManager
 import androidx.appcompat.app.AppCompatDelegate
 import com.google.android.material.color.DynamicColors
+import com.google.android.material.color.DynamicColorsOptions
 import kotlin.jvm.JvmStatic
 
 class GalaxyBarApplication : Application() {
@@ -12,7 +13,10 @@ class GalaxyBarApplication : Application() {
         super.onCreate()
         FrameworkServiceConnection.register(this)
         GalaxyBarApplication.applyTheme(this)
-        DynamicColors.applyToActivitiesIfAvailable(this)
+        val options = DynamicColorsOptions.Builder()
+            .setPrecondition { _, _ -> isMaterialYouEnabled(this) }
+            .build()
+        DynamicColors.applyToActivitiesIfAvailable(this, options)
     }
 
     companion object {

@@ -51,7 +51,7 @@ constructor(
         )
     }
 
-    fun page(title: Int): LinearLayout {
+    fun page(title: Int, maximumWidthDp: Int = 640): LinearLayout {
         val index = pages.size
         val scroll = NestedScrollView(context)
         scroll.setFillViewport(true)
@@ -65,7 +65,7 @@ constructor(
                 -1, -2, android.view.Gravity.TOP or android.view.Gravity.CENTER_HORIZONTAL,
             ),
         )
-        val maximumWidth = (640 * context.resources.displayMetrics.density).toInt()
+        val maximumWidth = (maximumWidthDp * context.resources.displayMetrics.density).toInt()
         scroll.addOnLayoutChangeListener { view, left, _, right, _, _, _, _, _ ->
             val available = right - left - view.paddingLeft - view.paddingRight
             val width = if (available > maximumWidth) maximumWidth else -1
