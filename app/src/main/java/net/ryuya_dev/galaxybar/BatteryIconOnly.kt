@@ -35,6 +35,7 @@ internal object BatteryIconOnly {
     @Volatile private var quickPanelActive = false
     private var compose: ComposeHooks? = null
     private var legacy: LegacyHooks? = null
+    private var chargingChip: ChargingChipHooks? = null
 
     fun isActive(): Boolean = statusBarActive || quickPanelActive
     fun isStatusBarActive(): Boolean = statusBarActive
@@ -55,6 +56,7 @@ internal object BatteryIconOnly {
         configure(false, false)
         compose = null
         legacy = null
+        chargingChip = null
     }
 
     fun installCompose(loader: ClassLoader) {
@@ -70,6 +72,13 @@ internal object BatteryIconOnly {
         runCatching {
             legacy = LegacyHooks(loader).also { it.install() }
         }.onFailure { Hooks.log("GalaxyBar: legacy battery unavailable: $it") }
+    }
+
+    fun installChargingChip(loader: ClassLoader?) {
+        if (loader == null || chargingChip != null) return
+        runCatching {
+            chargingChip = ChargingChipHooks(loader).also { it.install() }
+        }.onFailure { Hooks.log("GalaxyBar: charging chip unavailable: $it") }
     }
 
     private fun classifyView(view: View): Surface {
@@ -336,6 +345,37 @@ internal object BatteryIconOnly {
         }
     }
 
+    /** 充電開始時は通常のバッテリーとは別のビューが残量と抜き文字を描画する。 */
+    private class ChargingChipHooks(loader: ClassLoader) {
+        val levelText = Reflect.findClass(
+            "com.android.systemui.statusbar.events.BatteryStatusChipClearTextView", loader,
+        )
+        private val setMeasuredDimension = View::class.java.getDeclaredMethod(
+            "setMeasuredDimension", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+
+        fun install() {
+            HookRegistry.lifecycle(
+                levelText.compatibleDeclaredMethod("onDraw", Canvas::class.java) to object : HookCallback() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        val view = param.thisObject as? View ?: return
+                        if (isActive() && isEnabledFor(classifyView(view))) param.setResult(null)
+                    }
+                },
+                levelText.compatibleDeclaredMethod(
+                    "onMeasure", Int::class.javaPrimitiveType, Int::class.javaPrimitiveType,
+                ) to object : HookCallback() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        val view = param.thisObject as? View ?: return
+                        if (param.hasThrowable() || !isActive() || !isEnabledFor(classifyView(view))) return
+                        // 稲妻の配置と移動量の計算に残量の幅を含めず、純正の高さは保つ。
+                        setMeasuredDimension.invoke(view, 0, view.measuredHeight)
+                    }
+                },
+            )
+        }
+    }
+
     private class LegacyHooks(loader: ClassLoader) {
         val meter = Reflect.findClass(BASE + "BatteryMeterView", loader)
         private val drawableType = Reflect.findClass(BASE + "SamsungBatteryMeterDrawable", loader)
@@ -493,6 +533,10 @@ internal object BatteryIconOnly {
                 if (view.handler?.looper != Looper.getMainLooper()) continue
                 runCatching {
                     if (legacy?.meter?.isInstance(view) == true) legacy?.refreshMeter(view)
+                    if (chargingChip?.levelText?.isInstance(view) == true) {
+                        view.requestLayout()
+                        view.invalidate()
+                    }
                     if (compose != null && view.javaClass.compatibleName() ==
                         "androidx.compose.ui.platform.AndroidComposeView"
                     ) compose?.invalidate(view)

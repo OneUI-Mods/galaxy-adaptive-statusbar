@@ -343,6 +343,7 @@ class HookEntry : XposedModule() {
         @Throws(Throwable::class)
         private fun installHooks(loader: ClassLoader?) {
             BatteryIconOnly.installLegacy(loader)
+            BatteryIconOnly.installChargingChip(loader)
             if (fullSystemUiContract(loader) && Build.VERSION.SDK_INT == 37) {
                 scheduleSystemUiDexFeatures(loader)
             }

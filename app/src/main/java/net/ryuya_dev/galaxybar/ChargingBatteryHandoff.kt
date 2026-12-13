@@ -6,7 +6,7 @@ import android.graphics.RectF
 import android.view.View
 import kotlin.math.abs
 
-/** Crossfades the real battery view; native drawing and adaptive colors remain live. */
+/** 純正の描画と自動配色を保ったまま、充電チップとバッテリー表示をクロスフェードする。 */
 internal class ChargingBatteryHandoff(private val battery: View, private val label: View?) :
     AutoCloseable {
     private val originalAlpha = battery.alpha
@@ -40,8 +40,7 @@ internal class ChargingBatteryHandoff(private val battery: View, private val lab
         val progress = fraction.coerceIn(0f, 1f)
         returning = !entering
         this.progress = progress
-        // The native return callback hides the old meter until fraction > .95. Its
-        // dedicated Compose sibling does not receive that callback at all.
+        // 純正の復帰処理は進捗が95%を超えるまで従来のメーターを隠し、Compose側には通知しない。
         val alpha = if (entering) progress else ChargingBatteryBlend.alpha(progress)
         appliedAlpha = originalAlpha * alpha
         battery.alpha = appliedAlpha
@@ -50,7 +49,9 @@ internal class ChargingBatteryHandoff(private val battery: View, private val lab
     fun onFrame() {
         val text = label ?: return
         if (closed || !returning || !NativeBatteryView.supports(battery)) return
-        val shape = NativeBatteryView.geometry(battery)?.shape ?: return
+        val geometry = NativeBatteryView.geometry(battery) ?: return
+        if (!geometry.showText) return
+        val shape = geometry.shape
         val percent = shape.percent ?: return
         val parent = text.parent as? View ?: return
         matrix.reset()
@@ -64,9 +65,7 @@ internal class ChargingBatteryHandoff(private val battery: View, private val lab
         matrix.getValues(matrixValues)
         val scale = matrixValues[Matrix.MSCALE_X]
         if (abs(scale) < .001f) return
-        // Native legacy glyph placement has no bounds for the Compose battery. Align the
-        // live charging label to the measured native percentage instead of showing two
-        // numbers at different positions during their crossfade.
+        // クロスフェード中に数字が二重に見えないよう、充電チップの数字を純正の残量表示に合わせる。
         text.translationX = originalLabelX
         matrix.reset()
         text.transformMatrixToGlobal(matrix)

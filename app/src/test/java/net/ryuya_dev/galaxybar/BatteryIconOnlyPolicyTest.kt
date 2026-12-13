@@ -46,6 +46,17 @@ class BatteryIconOnlyPolicyTest {
         assertEquals(Surface.QUICK_PANEL, policy.classifySurface(listOf(legacy) + header))
     }
 
+    @Test fun chargingChipLevelTextUsesItsHostSurface() {
+        val chip = listOf(
+            node(type = "com.android.systemui.statusbar.events.BatteryStatusChipClearTextView"),
+            node(type = "android.widget.LinearLayout"),
+            node(type = "com.android.systemui.statusbar.events.SamsungBatteryStatusChip"),
+        )
+        assertEquals(Surface.STATUS_BAR, policy.classifySurface(chip + node(type = "StatusBarWindowView")))
+        assertEquals(Surface.QUICK_PANEL, policy.classifySurface(chip + node("split_shade_status_bar") + shadeWindow))
+        assertEquals(Surface.QUICK_PANEL, policy.classifySurface(chip + node(type = "ShadeHeader") + shadeWindow))
+    }
+
     @Test fun eachQuickPanelIdIsSufficientOnItsOwn() {
         for (id in listOf(
             "battery_meter_composable_view", "batteryRemainingIcon", "shade_header_system_icons",
