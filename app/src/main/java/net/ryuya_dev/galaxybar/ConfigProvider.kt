@@ -13,10 +13,10 @@ import java.util.Arrays
 import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmField
 
-/* Only non-sensitive preferences are public; each hook host can report only its own guard. */
+/* 機密情報を含まない設定のみを公開し、各対象アプリには自身の保護状態の報告だけを許可する。 */
 class ConfigProvider : ContentProvider() {
     @Volatile private var motionEndpoint: IBinder? = null
-    // Keep a strong reference: SharedPreferences holds listeners weakly.
+    // SharedPreferences はリスナーを弱参照で保持するため、ここで強参照を維持する。
     private val changes: OnSharedPreferenceChangeListener =
         OnSharedPreferenceChangeListener { prefs: SharedPreferences?, key: String? ->
             getContext()!!
@@ -62,6 +62,8 @@ class ConfigProvider : ContentProvider() {
                 ),
             )
             b.putInt("hz", p.getInt("hz", 10))
+            b.putBoolean(BatteryIconOnly.KEY, p.getBoolean(BatteryIconOnly.KEY, false))
+            b.putBoolean(BatteryIconOnly.QUICK_PANEL_KEY, p.getBoolean(BatteryIconOnly.QUICK_PANEL_KEY, false))
             b.putBoolean("charging_motion", p.getBoolean("charging_motion", true))
             b.putBoolean("privacy_fallback", p.getBoolean("privacy_fallback", true))
             b.putInt(

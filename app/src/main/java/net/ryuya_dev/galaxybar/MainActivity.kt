@@ -15,7 +15,6 @@ import android.view.View.OnClickListener
 import android.widget.AdapterView
 import android.widget.AdapterView.OnItemClickListener
 import android.widget.ArrayAdapter
-import android.widget.CompoundButton
 import android.widget.CompoundButton.OnCheckedChangeListener
 import android.widget.LinearLayout
 import androidx.appcompat.app.AppCompatActivity
@@ -50,7 +49,8 @@ class MainActivity : AppCompatActivity() {
     private var prefs: SharedPreferences? = null
     private var status: MaterialTextView? = null
     private var guardSummary: MaterialTextView? = null
-    private var enabledControl: MaterialSwitch? = null
+    private val enabledControls = mutableListOf<MaterialSwitch>()
+    private val enabledListener = OnCheckedChangeListener { _, checked -> setModuleEnabled(checked) }
     private var targetControls: LinearLayout? = null
     private var groupingControls: LinearLayout? = null
     private var guardResetControl: MaterialButton? = null
@@ -62,9 +62,7 @@ class MainActivity : AppCompatActivity() {
                 val latest = getSharedPreferences("status", Context.MODE_PRIVATE)
                 val age: Long = (System.currentTimeMillis() - latest.getLong("time", 0)) / 1000
                 val blocked = protectionBlocked()
-                enabledControl!!.setEnabled(!blocked)
-                enabledControl!!.setChecked(!blocked && prefs!!.getBoolean("enabled", false))
-                updateTargetControls()
+                syncEnabledControls(blocked)
                 guardSummary!!.setText(
                     getString(
                         when {
@@ -132,22 +130,9 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.start_on_boot_detail),
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
-        val hero = card(body)
-        (hero.getParent() as MaterialCardView).setCardBackgroundColor(
-            MaterialColors.getColor(
-                hero,
-                com.google.android.material.R.attr.colorPrimaryContainer,
-            ),
-        )
-        val enabled = toggle(hero, getString(R.string.enabled), "enabled", false)
-        enabledControl = enabled
-        enabled.setId(R.id.module_enabled)
+        val hero = addEnabledCard(body, R.id.module_enabled)
         if (notificationOnly) {
-            text(
-                hero,
-                getString(R.string.one_ui_7_notification_note),
-                com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
-            )
+            syncEnabledControls()
             addNotificationIconOptions(card(body))
             addGuardControls(card(operation))
             addInformationSettings(information)
@@ -173,6 +158,7 @@ class MainActivity : AppCompatActivity() {
         val previewPosition = android.widget.LinearLayout.LayoutParams(-1, dp(88))
         previewPosition.topMargin = dp(12)
         hero.addView(preview, previewPosition)
+        addEnabledCard(adjustments)
         val motionCard = card(adjustments)
         val motion = toggle(motionCard, getString(R.string.motion_enabled), "motion", true)
         motion.setId(R.id.motion_enabled)
@@ -223,7 +209,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.battery_note),
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
-        updateTargetControls()
+        syncEnabledControls()
         val sampling = card(body)
         val rates = intArrayOf(5, 10, 15, 30)
         val rateLabels = arrayOf<String?>("5 Hz", "10 Hz", "15 Hz", getString(R.string.rate_30))
@@ -276,6 +262,28 @@ class MainActivity : AppCompatActivity() {
         text(
             fade,
             getString(R.string.fade_duration_note),
+            com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
+        )
+        val batteryDisplay = card(adjustments)
+        text(
+            batteryDisplay,
+            getString(R.string.battery_display),
+            com.google.android.material.R.style.TextAppearance_Material3_TitleMedium,
+        )
+        toggle(
+            batteryDisplay, getString(R.string.battery_icon_only_status_bar), BatteryIconOnly.KEY, false,
+        ).id = R.id.battery_icon_only_status_bar
+        text(
+            batteryDisplay,
+            getString(R.string.battery_icon_only_status_bar_note),
+            com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
+        )
+        toggle(
+            batteryDisplay, getString(R.string.battery_icon_only_quick_panel), BatteryIconOnly.QUICK_PANEL_KEY, false,
+        ).id = R.id.battery_icon_only_quick_panel
+        text(
+            batteryDisplay,
+            getString(R.string.battery_icon_only_quick_panel_note),
             com.google.android.material.R.style.TextAppearance_Material3_BodySmall,
         )
         if (Build.VERSION.SDK_INT == 37) {
@@ -351,14 +359,7 @@ class MainActivity : AppCompatActivity() {
             getString(R.string.open_pattern),
             Runnable { startActivity(Intent(this, PatternActivity::class.java)) },
         )
-        button(
-            adjustments,
-            getString(R.string.restore),
-            Runnable {
-                prefs!!.edit().putBoolean("enabled", false).apply()
-                enabled.setChecked(false)
-            },
-        )
+        button(adjustments, getString(R.string.restore), Runnable { setModuleEnabled(false) })
         val diagnostic = card(operation)
         text(
             diagnostic,
@@ -549,37 +550,64 @@ class MainActivity : AppCompatActivity() {
         return text
     }
 
-    private fun toggle(
-        parent: LinearLayout,
-        label: String?,
-        key: String,
-        defaultValue: Boolean,
-    ): MaterialSwitch {
+    private fun addSwitch(parent: LinearLayout, label: String?): MaterialSwitch {
         val control = MaterialSwitch(this)
         control.setText(label)
         control.setMinHeight(dp(56))
         control.setTextAppearance(
             com.google.android.material.R.style.TextAppearance_Material3_BodyLarge,
         )
-        val protectedMaster: Boolean = key == "enabled" && protectionBlocked()
-        control.setChecked(!protectedMaster && prefs!!.getBoolean(key, defaultValue))
-        if (key == "enabled") control.setEnabled(!protectedMaster)
-        control.setOnCheckedChangeListener(
-            OnCheckedChangeListener { button: CompoundButton?, checked: Boolean ->
-                if (key == "enabled" && checked && protectionBlocked()) {
-                    control.setChecked(false)
-                    return@OnCheckedChangeListener
-                }
-                prefs!!.edit().putBoolean(key, checked).apply()
-                if (key == "enabled") updateTargetControls()
-            },
-        )
         parent.addView(control, android.widget.LinearLayout.LayoutParams(-1, -2))
         return control
     }
 
-    private fun updateTargetControls() {
-        val active = enabledControl?.isChecked == true
+    private fun toggle(
+        parent: LinearLayout,
+        label: String?,
+        key: String,
+        defaultValue: Boolean,
+    ): MaterialSwitch {
+        val control = addSwitch(parent, label)
+        control.isChecked = prefs!!.getBoolean(key, defaultValue)
+        control.setOnCheckedChangeListener { _, checked ->
+            prefs!!.edit().putBoolean(key, checked).apply()
+        }
+        return control
+    }
+
+    private fun addEnabledCard(parent: LinearLayout, switchId: Int = View.NO_ID): LinearLayout {
+        val content = card(parent)
+        (content.parent as MaterialCardView).setCardBackgroundColor(
+            MaterialColors.getColor(content, com.google.android.material.R.attr.colorPrimaryContainer),
+        )
+        val control = addSwitch(content, getString(R.string.enabled))
+        control.id = switchId
+        control.isSaveEnabled = false
+        enabledControls.add(control)
+        val note = if (notificationOnly) R.string.one_ui_7_notification_note else R.string.enabled_note
+        text(content, getString(note), com.google.android.material.R.style.TextAppearance_Material3_BodySmall)
+        return content
+    }
+
+    private fun setModuleEnabled(enabled: Boolean) {
+        val blocked = protectionBlocked()
+        prefs!!.edit().putBoolean("enabled", enabled && !blocked).apply()
+        syncEnabledControls(blocked)
+    }
+
+    private fun syncEnabledControls(blocked: Boolean = protectionBlocked()) {
+        val active = !blocked && prefs!!.getBoolean("enabled", false)
+        for (control in enabledControls) {
+            control.isEnabled = !blocked
+            // 他方のスイッチや定期更新からの変更を再び保存しない。
+            control.setOnCheckedChangeListener(null)
+            control.isChecked = active
+            control.setOnCheckedChangeListener(enabledListener)
+        }
+        updateTargetControls(active)
+    }
+
+    private fun updateTargetControls(active: Boolean) {
         fun setInteractive(view: View) {
             if (view is MaterialSwitch || view is MaterialButton ||
                 view is MaterialAutoCompleteTextView || view is TextInputLayout) {
@@ -616,7 +644,7 @@ class MainActivity : AppCompatActivity() {
         field.setHint(hint)
         val input = MaterialAutoCompleteTextView(field.getContext())
         input.id = inputId
-        // Preferences own the selection; do not restore an older editable-text snapshot.
+        // 保存済みの設定を優先し、古い入力内容の復元を防ぐ。
         input.isSaveEnabled = false
         input.setInputType(InputType.TYPE_NULL)
         input.setAdapter<ArrayAdapter<String?>?>(

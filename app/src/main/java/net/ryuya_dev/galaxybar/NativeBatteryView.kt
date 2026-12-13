@@ -1,7 +1,6 @@
 package net.ryuya_dev.galaxybar
 
 import android.content.res.Resources.NotFoundException
-import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
@@ -31,7 +30,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /*
- * Uses native Android 17 battery drawing without changing Compose state or composable arguments.
+ * Android 17 の純正描画を観測し、専用レイヤーで配色を適用する。
  */
 object NativeBatteryView {
     private val drawing: ThreadLocal<View?> = ThreadLocal<View?>()
@@ -47,6 +46,15 @@ object NativeBatteryView {
     fun geometry(view: View?): NativeBatteryView.Geometry? {
         val entry = NativeBatteryView.entries.get(view)
         return if (entry == null || entry.snapshot == null) null else entry!!.snapshot!!.geometry
+    }
+
+    /** 幅変更前の座標を次の描画まで再利用しない。 */
+    internal fun invalidateGeometry() {
+        for ((view, entry) in entries) {
+            restore(view)
+            entry?.snapshot = null
+            entry?.owner?.get()?.invalidate()
+        }
     }
 
     @JvmStatic
@@ -86,7 +94,7 @@ object NativeBatteryView {
         if (entry == null || !entry.active) return
         entry.active = false
         NativeBatteryView.effectState = "native"
-        // The effect belongs only to our nested RenderNode, never to a native View/RenderNode.
+        // 自前の描画レイヤーからのみ効果を外す。
         if (entry.layer != null) entry!!.layer!!.setRenderEffect(null)
         val owner = entry.owner.get()
         if (owner != null) owner.invalidate()
@@ -154,6 +162,9 @@ object NativeBatteryView {
         NativeBatteryView.observationInstalled = false
         NativeBatteryView.failed = false
         NativeBatteryView.drawSize = null
+        NativeBatteryView.drawing.remove()
+        NativeBatteryView.observation = "waiting for native draw"
+        NativeBatteryView.effectState = "native"
         for (view in NativeBatteryView.entries.keys.toList()) NativeBatteryView.restore(view)
         NativeBatteryView.entries.clear()
     }
@@ -173,7 +184,7 @@ object NativeBatteryView {
         val layoutFieldName = dex?.layoutField ?: "f\$1"
         val paintFieldName = dex?.paintField ?: "f\$4"
         val textFieldName = dex?.textField ?: "f\$3"
-        // Validate the read-only contracts before installing either callback.
+        // 観測に必要なメソッドとフィールドを登録前に確認する。
         owner!!.compatibleDeclaredMethod("dispatchDraw", Canvas::class.java)
         draw!!.compatibleDeclaredMethod("invoke", Any::class.java)
         draw!!.compatibleDeclaredField(layoutFieldName)
@@ -278,7 +289,9 @@ object NativeBatteryView {
                     val view = NativeBatteryView.drawing.get()
                     if (view == null || NativeBatteryView.failed) return
                     try {
-                        val layout = Reflect.getObjectField(p.thisObject!!, layoutFieldName)
+                        val layout = BatteryIconOnly.effectiveLayout(
+                            Reflect.getObjectField(p.thisObject!!, layoutFieldName), view,
+                        )
                         val paint: Paint? = Reflect.getObjectField(p.thisObject!!, paintFieldName) as Paint?
                         val size: Long = NativeBatteryView.drawSize!!.invoke(p!!.args!![0]) as Long
                         val context = Reflect.callMethod(p!!.args!![0]!!, "getDrawContext")
@@ -351,6 +364,18 @@ object NativeBatteryView {
         val fill: Float =
             if (Reflect.getBooleanField(layout!!, "isFixedPercent")) .15f
             else if (level >= 96) 1f else if (level <= 4) 0f else level / 100f
+        val frame = Reflect.getIntField(layout, "frameColor")
+        val gauge = Reflect.getIntField(layout, "gaugeColor")
+        val background = Reflect.getIntField(layout, "backgroundColor")
+        val icon = if (Reflect.getBooleanField(layout, "shouldShowIcon")) {
+            val left = Reflect.getIntField(layout, "iconOffsetX").toFloat()
+            val top = Reflect.getIntField(layout, "iconOffsetY").toFloat()
+            RectF(
+                left, top,
+                left + Reflect.getIntField(layout, "iconWidthPx"),
+                top + Reflect.getIntField(layout, "iconHeightPx"),
+            )
+        } else null
         val geometry =
             BatteryAdapter.Geometry(
                 null,
@@ -358,18 +383,21 @@ object NativeBatteryView {
                 height,
                 RectF(x + glyph.left, y + glyph.top, x + glyph.right, y + glyph.bottom),
                 fill,
-                ((Reflect.getIntField(layout!!, "frameColor") ushr 24) *
-                    (Reflect.getIntField(layout!!, "backgroundColor") ushr 24) + 127) / 255,
+                NativeBatteryContrastPolicy.unfilledAlpha(frame, background),
                 !Reflect.getBooleanField(layout!!, "shouldShowBackground"),
                 Reflect.getBooleanField(layout!!, "isRtl"),
             )
         return NativeBatteryView.Snapshot(
             NativeBatteryView.Geometry(
                 geometry,
-                Reflect.getIntField(layout!!, "gaugeColor"),
-                Reflect.getIntField(layout!!, "backgroundColor"),
+                gauge,
+                background,
+                frame ushr 24,
+                gauge ushr 24,
+                icon,
+                Reflect.getBooleanField(layout, "shouldShowText"),
             ),
-            Reflect.getIntField(layout!!, "frameColor"),
+            frame,
             paint.getColor(),
         )
     }
@@ -388,44 +416,33 @@ object NativeBatteryView {
         hysteresis: Double,
     ): Int {
         val shape = geometry.shape
-        val samples = DoubleArray(192)
-        var count: Int = 0
-        for (row in 0..11) for (column in 0..15) {
-            val x: Float = shape!!.percent!!.left + (column + .5f) * shape!!.percent!!.width() / 16
-            val y: Float = shape!!.percent!!.top + (row + .5f) * shape!!.percent!!.height() / 12
-            val sx =
-                max(
-                    0,
-                    min(
-                        frameWidth - 1,
-                        (((area.left + x / shape!!.width * area.width() - crop.left) / 2)).toInt(),
-                    ),
-                )
-            val sy =
-                max(
-                    0,
-                    min(
-                        frameHeight - 1,
-                        (((area.top + y / shape!!.height * area.height() - crop.top) / 2)).toInt(),
-                    ),
-                )
-            var pixel = pixels[sy * frameWidth + sx]
-            if (!shape!!.backgroundOff) {
-                val filled: Boolean =
-                    if (shape!!.rtl) x >= shape!!.width * (1 - shape!!.fill)
-                    else x <= shape!!.width * shape!!.fill
-                val source: Int = if (filled) geometry.gauge else geometry.background
-                val overlay: Int = if (NativeBatteryView.isNeutral(source)) body else source
-                pixel =
-                    Contrast.over(
-                        pixel,
-                        overlay,
-                        if (filled) source ushr 24 else shape!!.backgroundAlpha,
-                    )
-            }
-            samples[count++] = Contrast.luminance(pixel)
+        val text = shape.percent.takeIf { geometry.showText }
+        if (text == null && geometry.icon == null) {
+            return if (body == Color.BLACK) Color.WHITE else Color.BLACK
         }
-        return Contrast.choose(samples, previous, algorithm!!, hysteresis)
+        val gaugeOverlay = if (isNeutral(geometry.gauge)) body else geometry.gauge
+        val bgOverlay = if (isNeutral(geometry.background)) body else geometry.background
+        val samples = NativeBatteryContrastPolicy.sampleForeground(text, geometry.icon) { bounds, u, v ->
+            val x = bounds.left + u * bounds.width()
+            val y = bounds.top + v * bounds.height()
+            val sx = ((area.left + x / shape.width * area.width() - crop.left) / 2)
+                .toInt().coerceIn(0, frameWidth - 1)
+            val sy = ((area.top + y / shape.height * area.height() - crop.top) / 2)
+                .toInt().coerceIn(0, frameHeight - 1)
+            var pixel = pixels[sy * frameWidth + sx]
+            if (!shape.backgroundOff) {
+                val filled = if (shape.rtl) x >= shape.width * (1 - shape.fill)
+                    else x <= shape.width * shape.fill
+                pixel = if (filled) {
+                    NativeBatteryContrastPolicy.compositeFilledPixel(
+                        pixel, body, geometry.frameAlpha, gaugeOverlay, geometry.gaugeAlpha,
+                    )
+                } else Contrast.over(pixel, bgOverlay, shape.backgroundAlpha)
+            }
+            Contrast.luminance(pixel)
+        }
+        return if (shape.backgroundOff) Contrast.choose(samples, previous, algorithm!!, hysteresis)
+            else NativeBatteryContrastPolicy.chooseInsidePillForeground(samples, previous, hysteresis)
     }
 
     @JvmStatic
@@ -442,7 +459,7 @@ object NativeBatteryView {
             "\nNative battery: " +
                 NativeBatteryView.observation +
                 "; " +
-                NativeBatteryView.effectState
+                NativeBatteryView.effectState + "; iconOnly=" + BatteryIconOnly.statusSummary()
         else ""
     }
 
@@ -458,10 +475,15 @@ object NativeBatteryView {
     }
 
     @JvmRecord
-    data class Geometry(val shape: BatteryAdapter.Geometry?, val gauge: Int, val background: Int) {
-        override fun toString(): String =
-            "Geometry[shape=$shape, gauge=$gauge, background=$background]"
-    }
+    data class Geometry(
+        val shape: BatteryAdapter.Geometry,
+        val gauge: Int,
+        val background: Int,
+        val frameAlpha: Int,
+        val gaugeAlpha: Int,
+        val icon: RectF?,
+        val showText: Boolean,
+    )
 
     @JvmRecord
     private data class Snapshot(

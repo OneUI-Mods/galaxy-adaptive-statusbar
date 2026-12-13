@@ -6,13 +6,109 @@ import android.view.ViewGroup
 import android.widget.*
 import androidx.core.widget.NestedScrollView
 import androidx.test.core.app.ActivityScenario
+import androidx.test.filters.SdkSuppress
 import androidx.test.platform.app.InstrumentationRegistry
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.tabs.TabLayout
 import kotlin.jvm.JvmStatic
 import org.junit.Assert.*
 import org.junit.Test
 
-/* Navigation must preserve settings and hidden-page positions across Activity recreation. */
+/* タブ切り替えや画面の再作成をまたいで、設定とスクロール位置を確認する。 */
 open class SettingsNavigationTest {
+    @Test
+    @SdkSuppress(minSdkVersion = 36)
+    fun batterySwitchesSaveIndependentlyAcrossRecreation() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("config", 0)
+        val statusKey = BatteryIconOnly.KEY
+        val panelKey = BatteryIconOnly.QUICK_PANEL_KEY
+        val original = prefs.all
+        try {
+            prefs.edit().putBoolean("enabled", true).remove(statusKey).remove(panelKey).apply()
+            ActivityScenario.launch(MainActivity::class.java).use { screen ->
+                screen.onActivity { activity ->
+                    activity.findViewById<TabLayout>(R.id.settings_tabs).getTabAt(1)!!.select()
+                    val status = activity.findViewById<MaterialSwitch>(R.id.battery_icon_only_status_bar)
+                    val panel = activity.findViewById<MaterialSwitch>(R.id.battery_icon_only_quick_panel)
+                    assertFalse(status.isChecked)
+                    assertFalse(panel.isChecked)
+
+                    status.performClick()
+                    assertTrue(prefs.getBoolean(statusKey, false))
+                    assertFalse(prefs.getBoolean(panelKey, false))
+                    assertFalse(panel.isChecked)
+                    panel.performClick()
+                    assertTrue(prefs.getBoolean(statusKey, false))
+                    assertTrue(prefs.getBoolean(panelKey, false))
+                    status.performClick()
+                    assertFalse(prefs.getBoolean(statusKey, true))
+                    assertTrue(prefs.getBoolean(panelKey, false))
+                }
+                screen.recreate()
+                screen.onActivity { activity ->
+                    val status = activity.findViewById<MaterialSwitch>(R.id.battery_icon_only_status_bar)
+                    val panel = activity.findViewById<MaterialSwitch>(R.id.battery_icon_only_quick_panel)
+                    assertFalse(status.isChecked)
+                    assertTrue(panel.isChecked)
+                    panel.performClick()
+                    assertFalse(prefs.getBoolean(statusKey, true))
+                    assertFalse(prefs.getBoolean(panelKey, true))
+                }
+            }
+        } finally {
+            val edit = prefs.edit()
+            for (key in listOf("enabled", statusKey, panelKey)) {
+                val value = original[key] as? Boolean
+                if (value == null) edit.remove(key) else edit.putBoolean(key, value)
+            }
+            edit.apply()
+        }
+    }
+
+    @Test
+    @SdkSuppress(minSdkVersion = 36)
+    fun masterSwitchesSyncImmediatelyAcrossTabs() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val prefs = context.getSharedPreferences("config", 0)
+        val original = prefs.all["enabled"] as? Boolean
+        try {
+            prefs.edit().putBoolean("enabled", false).apply()
+            ActivityScenario.launch(MainActivity::class.java).use { screen ->
+                screen.onActivity { activity ->
+                    val tabs = activity.findViewById<TabLayout>(R.id.settings_tabs)
+                    val colors = activity.findViewById<MaterialSwitch>(R.id.module_enabled)
+                    val grouping = activity.findViewById<View>(R.id.color_grouping)
+                    assertSame(colors, shown(activity.window.decorView, MaterialSwitch::class.java))
+                    tabs.getTabAt(1)!!.select()
+                    val adjustments =
+                        requireNotNull(shown(activity.window.decorView, MaterialSwitch::class.java))
+                    assertNotSame(colors, adjustments)
+                    assertEquals(activity.getString(R.string.enabled), adjustments.text.toString())
+                    assertFalse(adjustments.isChecked)
+                    assertTrue(adjustments.isEnabled)
+                    assertFalse(grouping.isEnabled)
+
+                    adjustments.performClick()
+                    assertTrue(prefs.getBoolean("enabled", false))
+                    assertTrue(colors.isChecked)
+                    assertTrue(grouping.isEnabled)
+
+                    tabs.getTabAt(0)!!.select()
+                    colors.performClick()
+                    assertFalse(prefs.getBoolean("enabled", true))
+                    assertFalse(adjustments.isChecked)
+                    assertTrue(adjustments.isEnabled)
+                    assertFalse(grouping.isEnabled)
+                }
+            }
+        } finally {
+            val edit = prefs.edit()
+            if (original == null) edit.remove("enabled") else edit.putBoolean("enabled", original)
+            edit.apply()
+        }
+    }
+
     @Test
     open fun tabsRestoreSelectionAndPagePositionWithoutChangingSettings() {
         val context = InstrumentationRegistry.getInstrumentation().getTargetContext()

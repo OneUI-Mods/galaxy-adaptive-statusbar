@@ -10,7 +10,7 @@ internal object DexKitConfig {
     val FEATURE_PREFIXES = setOf<String>(
         "privacy-slide-v1",
         "charging-motion-v1",
-        "native-battery-view-v1",
+        GalaxyBarDexResolvers.RULE_NATIVE_BATTERY_VIEW,
     )
     val TARGETS = setOf("com.android.systemui", "com.sec.android.app.launcher")
     val HOSTS = setOf("com.sec.android.app.launcher", "com.android.systemui")

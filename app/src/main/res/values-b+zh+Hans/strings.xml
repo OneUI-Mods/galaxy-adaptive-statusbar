@@ -1,6 +1,6 @@
 <resources>
-  <string name="screen_title">自动状态栏</string>
-  <string name="enabled">启用自动配色</string>
+  <string name="enabled">启用 Galaxy Adaptive Bar</string>
+  <string name="enabled_note">统一开启或关闭自动配色及“调整”标签页中的状态栏功能。关闭后将恢复系统默认状态栏。</string>
   <string name="color_targets">配色项目</string>
   <string name="clock">日期和时间</string>
   <string name="notifications">通知图标</string>
@@ -47,7 +47,6 @@
   <string name="project_license">项目许可证 · MIT</string>
   <string name="open_source">开源许可声明</string>
   <string name="back">返回</string>
-  <string name="license_error">无法加载许可证文本。</string>
   <string name="battery">电池图标与电量</string>
   <string name="power_note">息屏或锁定时停止捕获并释放镜像，解锁后恢复。背景无变化或开启省电模式时，更新频率最高为 5 Hz。 捕获耗时较长时会进一步降低更新频率，以保持操作流畅。</string>
   <string name="fade_duration">渐变时长</string>
@@ -59,7 +58,7 @@
   <string name="guard_blocked">崩溃保护已启用，本模块已停止。请先检查原因，再解除保护。</string>
   <string name="guard_reset">解除保护并重新加载 SystemUI 和主屏幕</string>
   <string name="guard_reload_note">可能返回锁屏界面，需要 root 权限。</string>
-  <string name="guard_reloaded">已开始重新加载。准备好后请开启自动配色。</string>
+  <string name="guard_reloaded">已开始重新加载。完成后，请在设置中打开“启用 Galaxy Adaptive Bar”开关。</string>
   <string name="guard_reset_scheduled">解除请求已预约。请重启设备或手动重新加载 SystemUI 和 One UI 主屏幕以使其生效。</string>
   <string name="guard_reload_failed">无法保存解除请求，请重试。</string>
   <string name="motion_enabled">跟随应用打开和关闭</string>
@@ -92,6 +91,11 @@
   <string name="privacy_motion_note">适用于 Android 17 / One UI 9 竖屏。移动右侧图标，为使用指示留出空间。持续显示的小圆点也会略微放大，并在旁边留出间距。下次显示时生效。</string>
   <string name="privacy_fallback">空间不足时使用原生布局</string>
   <string name="privacy_fallback_note">关闭后，空间不足时仍会移动图标，可能与时钟或通知重叠。</string>
+    <string name="battery_display">电池显示</string>
+    <string name="battery_icon_only_status_bar">状态栏仅显示图标</string>
+    <string name="battery_icon_only_status_bar_note">隐藏主屏幕、应用和锁屏状态栏中的电量百分比，仅保留电量条和居中的状态图标。</string>
+    <string name="battery_icon_only_quick_panel">快捷面板仅显示图标</string>
+    <string name="battery_icon_only_quick_panel_note">同时隐藏快捷面板和通知面板顶部的电量百分比。关闭此选项后，下拉面板即可查看电量百分比。</string>
     <string name="charging_motion">充电动画期间保持状态栏可见</string>
     <string name="charging_motion_note">保留原生充电动画，并随电池图标的放大将相邻图标向左移动。更改从下次充电动画开始生效。</string>
   <string name="color_grouping">配色单位</string>

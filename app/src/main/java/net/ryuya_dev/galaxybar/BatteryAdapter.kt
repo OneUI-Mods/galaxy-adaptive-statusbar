@@ -32,7 +32,7 @@ import kotlin.math.log
 import kotlin.math.max
 import kotlin.math.min
 
-/* Recolors only the verified Samsung renderer, preserving its native geometry and animations. */
+/* 検証済みの純正描画とアニメーションを維持しながら配色を変更する。 */
 object BatteryAdapter {
     private val active: MutableMap<Drawable?, BatteryAdapter.State?>? =
         Collections.synchronizedMap<Drawable?, BatteryAdapter.State?>(
@@ -49,7 +49,7 @@ object BatteryAdapter {
     fun install(loader: ClassLoader?) {
         val candidate =
             Reflect.findClass("com.android.systemui.battery.SamsungBatteryMeterDrawable", loader)
-        // Boot-framework Canvas calls may have been inlined into Samsung's precompiled renderer.
+        // 事前コンパイル時にインライン化された描画呼び出しをフック可能にする。
         Hooks.deoptimize(candidate!!.compatibleDeclaredMethod("draw", Canvas::class.java))
         HookRegistry.hook(
             candidate,
@@ -138,7 +138,7 @@ object BatteryAdapter {
         BatteryAdapter.type = candidate
     }
 
-    @JvmStatic /* A synthetic, off-screen draw checks actual hooked Canvas calls without a screen capture. */
+    @JvmStatic /* 画面外での描画によりフックの適用を検証する。 */
     @Synchronized
     fun validate(context: Context?) {
         if (BatteryAdapter.validated || BatteryAdapter.type == null) return
@@ -209,13 +209,34 @@ object BatteryAdapter {
         return Reflect.getObjectField(drawable!!, field!!) as Paint
     }
 
-    @JvmStatic /* Main-thread geometry snapshot; no pixels are captured or analyzed here. */
+    @JvmStatic /* メインスレッドでは座標だけを取得する。 */
     fun geometry(view: ImageView): BatteryAdapter.Geometry? {
         val drawable = view.getDrawable()
         val width = drawable.getIntrinsicWidth()
         val height = drawable.getIntrinsicHeight()
         val level: Int = Reflect.callMethod(drawable, "getBatteryLevel") as Int
         val off = Reflect.getBooleanField(drawable, "notShowBatteryBackgroundSetting")
+        val percent = if (BatteryIconOnly.useLegacyIconOnly(drawable)) {
+            val icon = runCatching { Reflect.callMethod(drawable, "getChargingIconBounds") as? Rect }.getOrNull()
+            if (icon != null && !icon.isEmpty) RectF(icon)
+            else RectF(width * .35f, height * .2f, width * .65f, height * .8f)
+        } else textBounds(drawable, height, level, off)
+        val fraction: Float =
+            if (level >= 96) 1f else if (level <= 4) 0f else if (level < 16) .15f else level / 100f
+        val alpha = BatteryAdapter.paint(drawable, "batteryLevelBackgroundPaint")!!.getAlpha()
+        return BatteryAdapter.Geometry(
+            drawable,
+            width,
+            height,
+            percent,
+            fraction,
+            alpha,
+            off,
+            Reflect.callMethod(drawable, "isRtl") as Boolean,
+        )
+    }
+
+    private fun textBounds(drawable: Drawable, height: Int, level: Int, off: Boolean): RectF {
         val adjusted = Reflect.getBooleanField(drawable, "enableBaseLineAdjustment")
         val textPaint = Paint(BatteryAdapter.paint(drawable, "textPaint"))
         textPaint.setTextSize(
@@ -241,29 +262,15 @@ object BatteryAdapter {
                     bounds.bottom -
                     (if (bounds.bottom == 0) 1 else 0)
         val left: Float = origin - (if (off) 0f else textPaint.measureText(value) / 2f)
-        val percent =
-            RectF(
-                left + bounds.left,
-                baseline + bounds.top,
-                left + bounds.right,
-                baseline + bounds.bottom,
-            )
-        val fraction: Float =
-            if (level >= 96) 1f else if (level <= 4) 0f else if (level < 16) .15f else level / 100f
-        val alpha = BatteryAdapter.paint(drawable, "batteryLevelBackgroundPaint")!!.getAlpha()
-        return BatteryAdapter.Geometry(
-            drawable,
-            width,
-            height,
-            percent,
-            fraction,
-            alpha,
-            off,
-            Reflect.callMethod(drawable, "isRtl") as Boolean,
+        return RectF(
+            left + bounds.left,
+            baseline + bounds.top,
+            left + bounds.right,
+            baseline + bounds.bottom,
         )
     }
 
-    @JvmStatic /* Worker-only: percentage contrast includes the battery fill that will be drawn beneath it. */
+    @JvmStatic /* ワーカーで数字の下のゲージも含めてコントラストを判定する。 */
     fun percentageColor(
         pixels: IntArray,
         frameWidth: Int,

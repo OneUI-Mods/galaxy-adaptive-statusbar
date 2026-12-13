@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxybar.compat
 
 import android.os.Handler
 import android.os.Looper
+import java.lang.reflect.Modifier
 import net.ryuya_dev.galaxybar.BackgroundExecutors
 import net.ryuya_dev.galaxybar.hook.Hooks
 import org.luckypray.dexkit.DexKitBridge
@@ -16,7 +17,7 @@ internal object GalaxyBarDexResolvers {
     private const val BASE = "com.android.systemui.statusbar."
     internal const val RULE_PRIVACY_SLIDE = "privacy-slide-v1"
     internal const val RULE_CHARGING_MOTION = "charging-motion-v1"
-    internal const val RULE_NATIVE_BATTERY_VIEW = "native-battery-view-v1"
+    internal const val RULE_NATIVE_BATTERY_VIEW = "native-battery-view-v2"
 
     private val worker = BackgroundExecutors.serial("GalaxyBarDexResolve", daemon = true)
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -47,6 +48,10 @@ internal object GalaxyBarDexResolvers {
         val layoutField: String?,
         val paintField: String?,
         val textField: String?,
+        val showBackgroundField: String?,
+        val measurePolicyClass: String?,
+        val measureMethod: String?,
+        val notifyBackgroundMethod: String?,
     )
 
     /** 3 機能のキャッシュがすべてインメモリに揃っているかを返す。 */
@@ -179,7 +184,7 @@ internal object GalaxyBarDexResolvers {
         return toChargingMotionBindings(map)
     }
 
-    /** 機能: native-battery-view-v1（メインスレッドでは同期スキャンせずキャッシュのみ参照）。 */
+    /** 機能: native-battery-view-v2（メインスレッドでは同期スキャンせずキャッシュのみ参照）。 */
     fun resolveNativeBatteryView(): NativeBatteryViewBindings? {
         peekNativeBatteryView()?.let { return it }
         if (isMainThread()) return null
@@ -187,7 +192,7 @@ internal object GalaxyBarDexResolvers {
         val map = runCatching {
             DexRuntimeCache.query(apk, RULE_NATIVE_BATTERY_VIEW, ::scanNativeBatteryView)
         }.onFailure {
-            Hooks.log("GalaxyBar: native-battery-view-v1 DexKit unavailable: ${it.javaClass.simpleName}")
+            Hooks.log("GalaxyBar: native-battery-view-v2 DexKit unavailable: ${it.javaClass.simpleName}")
         }.getOrNull() ?: return null
         return toNativeBatteryViewBindings(map)
     }
@@ -218,6 +223,10 @@ internal object GalaxyBarDexResolvers {
             layoutField = map["layoutField"],
             paintField = map["paintField"],
             textField = map["textField"],
+            showBackgroundField = map["showBackgroundField"],
+            measurePolicyClass = map["measurePolicyClass"],
+            measureMethod = map["measureMethod"],
+            notifyBackgroundMethod = map["notifyBackgroundMethod"],
         )
 
     private fun scanPrivacySlide(bridge: DexKitBridge): Map<String, String?> {
@@ -336,7 +345,26 @@ internal object GalaxyBarDexResolvers {
         out["textField"] = draw?.fields?.singleOrNull {
             it.typeName == "java.lang.String"
         }?.name
-        Hooks.log("GalaxyBar: native-battery-view-v1 DexKit resolved ${out.values.count { it != null }}/${out.size}")
+        out["showBackgroundField"] = draw?.fields?.singleOrNull {
+            it.typeName == "boolean" && !Modifier.isStatic(it.modifiers)
+        }?.name
+        val measure = bridge.findClass {
+            matcher { className = "com.android.systemui.battery.SamsungBatteryMeasurePolicy" }
+        }.singleOrNull()
+        out["measurePolicyClass"] = measure?.name
+        out["measureMethod"] = measure?.methods?.singleOrNull {
+            it.paramCount == 3 && it.paramTypeNames == listOf(
+                "androidx.compose.ui.layout.MeasureScope", "java.util.List", "long",
+            ) && it.returnTypeName == "androidx.compose.ui.layout.MeasureResult"
+        }?.name
+        val controller = "com.android.systemui.battery.BatteryConfigurationControllerImpl"
+        out["notifyBackgroundMethod"] = bridge.findClass {
+            matcher { className = controller }
+        }.singleOrNull()?.methods?.singleOrNull {
+            Modifier.isStatic(it.modifiers) && it.returnTypeName == "void" &&
+                it.paramTypeNames == listOf(controller, "boolean")
+        }?.name
+        Hooks.log("GalaxyBar: native-battery-view-v2 DexKit resolved ${out.values.count { it != null }}/${out.size}")
         return out
     }
 

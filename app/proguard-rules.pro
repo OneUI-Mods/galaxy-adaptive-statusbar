@@ -45,6 +45,22 @@
 
 # ホストアプリ側 ClassLoader / DexKit へ文字列で渡すライブラリクラス名の R8 書き換えを防止
 -keep class kotlin.jvm.functions.Function1
+-keep class kotlin.Unit
+-keep class kotlin.coroutines.Continuation
+-keep class kotlin.coroutines.jvm.internal.SuspendLambda
+-keep class kotlinx.coroutines.DelayKt
+-keep class kotlinx.coroutines.flow.FlowCollector
+-keep class androidx.core.animation.Animator
+-keep class androidx.core.animation.ValueAnimator
+-keep class androidx.compose.runtime.State
+-keep class androidx.compose.runtime.SnapshotStateKt
+-keep class androidx.compose.runtime.snapshots.Snapshot$Companion
+-keep class androidx.compose.ui.layout.MeasureScope
+-keep class androidx.compose.ui.layout.IntrinsicsMeasureScope
+-keep class androidx.compose.ui.layout.MeasureResult
+-keep class androidx.compose.ui.platform.AndroidComposeView
+-keep class androidx.compose.ui.platform.ComposeView
+-keep class androidx.compose.ui.graphics.drawscope.DrawScope
 
 # compileOnly 依存に対する警告抑止
 -dontwarn io.github.libxposed.**

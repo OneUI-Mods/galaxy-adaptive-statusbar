@@ -4,11 +4,12 @@ import net.ryuya_dev.galaxybar.hook.HookCallback
 import net.ryuya_dev.galaxybar.hook.HookCallback.Unhook
 import net.ryuya_dev.galaxybar.hook.Hooks
 import net.ryuya_dev.galaxybar.hook.Reflect
+import java.lang.reflect.Method
 import java.util.ArrayList
 import kotlin.jvm.JvmStatic
 import kotlin.math.log
 
-/* Own hooks only. Never removes hooks belonging to another module. */
+/** このモジュールが登録したフックのみを管理する。 */
 object HookRegistry {
     private val hooks: MutableList<Unhook?> = ArrayList<Unhook?>()
     private val lifecycle: MutableList<Unhook?> = ArrayList<Unhook?>()
@@ -21,6 +22,18 @@ object HookRegistry {
     @JvmStatic
     fun lifecycle(owner: Class<*>?, name: String?, callback: HookCallback?) {
         HookRegistry.lifecycle.addAll(Hooks.hookAllMethods(owner!!, name, callback!!))
+    }
+
+    /** 一部の登録に失敗した場合は同じ機能のフックだけを巻き戻す。 */
+    internal fun lifecycle(vararg callbacks: Pair<Method, HookCallback>) {
+        val installed = mutableListOf<Unhook?>()
+        try {
+            for ((method, callback) in callbacks) installed.add(Hooks.hook(method, callback))
+            lifecycle.addAll(installed)
+        } catch (error: Throwable) {
+            clear(installed)
+            throw error
+        }
     }
 
     @JvmStatic

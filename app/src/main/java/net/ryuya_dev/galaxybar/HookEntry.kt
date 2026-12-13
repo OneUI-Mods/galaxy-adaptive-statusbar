@@ -313,6 +313,7 @@ class HookEntry : XposedModule() {
             disableColors()
             HookRegistry.clear()
             GalaxyBarDexResolvers.cancelPendingPreparation()
+            BatteryIconOnly.reset()
             NativeBatteryView.resetObservation()
             DexSymbols.cancelPendingPreparation()
             protection?.retire()
@@ -331,6 +332,7 @@ class HookEntry : XposedModule() {
             }
             HookEntry.disableColors()
             GalaxyBarDexResolvers.cancelPendingPreparation()
+            BatteryIconOnly.reset()
             NativeBatteryView.resetObservation()
             HookRegistry.clear()
             if (HookEntry.protection != null) HookEntry.protection!!.initializationFailed(error)
@@ -340,6 +342,7 @@ class HookEntry : XposedModule() {
         @JvmStatic
         @Throws(Throwable::class)
         private fun installHooks(loader: ClassLoader?) {
+            BatteryIconOnly.installLegacy(loader)
             if (fullSystemUiContract(loader) && Build.VERSION.SDK_INT == 37) {
                 scheduleSystemUiDexFeatures(loader)
             }
@@ -459,6 +462,7 @@ class HookEntry : XposedModule() {
         private fun scheduleSystemUiDexFeatures(loader: ClassLoader?) {
             if (loader == null || Build.VERSION.SDK_INT != 37) return
             if (GalaxyBarDexResolvers.isSystemUiPrepared()) {
+                BatteryIconOnly.installCompose(loader)
                 NativeBatteryView.installObservation(loader)
                 if (HookRegistry.colorCount() != 0) {
                     PrivacySlide.install(loader)
@@ -468,6 +472,7 @@ class HookEntry : XposedModule() {
             }
             GalaxyBarDexResolvers.prepareSystemUiFeaturesAsync {
                 if (systemLoader !== loader || protection?.allowsHooks() == false) return@prepareSystemUiFeaturesAsync
+                BatteryIconOnly.installCompose(loader)
                 NativeBatteryView.installObservation(loader)
                 if (HookRegistry.colorCount() != 0) {
                     PrivacySlide.install(loader)

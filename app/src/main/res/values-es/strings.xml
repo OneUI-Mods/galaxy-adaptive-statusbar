@@ -1,6 +1,6 @@
 <resources>
-  <string name="screen_title">Barra de estado adaptable</string>
-  <string name="enabled">Usar colores adaptables</string>
+  <string name="enabled">Activar Galaxy Adaptive Bar</string>
+  <string name="enabled_note">Activa o desactiva juntos los colores adaptativos y las funciones de la pestaña Ajustes. Desactívalo para volver a la barra estándar.</string>
   <string name="color_targets">Elementos que se ajustan</string>
   <string name="clock">Fecha y hora</string>
   <string name="notifications">Iconos de notificación</string>
@@ -47,7 +47,6 @@
   <string name="project_license">Licencia del proyecto · MIT</string>
   <string name="open_source">Avisos de código abierto</string>
   <string name="back">Volver</string>
-  <string name="license_error">No se pudo cargar la licencia.</string>
   <string name="battery">Batería y porcentaje</string>
   <string name="power_note">Con la pantalla apagada o bloqueada, la captura se detiene y se libera el espejo. Se reanuda al desbloquear. Con un fondo estático o ahorro de batería se limita a 5 Hz. Si la captura tarda demasiado, se reduce más la frecuencia para mantener la fluidez de la pantalla.</string>
   <string name="fade_duration">Duración del fundido</string>
@@ -59,7 +58,7 @@
   <string name="guard_blocked">La protección está activa y el módulo está detenido. Revisa la causa antes de restablecerla.</string>
   <string name="guard_reset">Restablecer y recargar SystemUI e Inicio</string>
   <string name="guard_reload_note">Puede volver a la pantalla de bloqueo. Requiere acceso root.</string>
-  <string name="guard_reloaded">Recarga iniciada. Activa los colores adaptativos cuando esté listo.</string>
+  <string name="guard_reloaded">Se ha iniciado la recarga. Cuando termine, activa Galaxy Adaptive Bar en los ajustes.</string>
   <string name="guard_reset_scheduled">Solicitud de restablecimiento guardada. Reinicia el dispositivo o recarga manualmente SystemUI y One UI Home para aplicarla.</string>
   <string name="guard_reload_failed">No se pudo guardar la solicitud de restablecimiento. Inténtalo de nuevo.</string>
   <string name="motion_enabled">Seguir la apertura y el cierre</string>
@@ -92,6 +91,11 @@
   <string name="privacy_motion_note">Android 17 / One UI 9, en vertical. Desplaza los iconos de la derecha para dejar espacio al indicador. Amplía ligeramente el punto persistente y deja espacio a su lado. Se aplica al siguiente indicador.</string>
   <string name="privacy_fallback">Usar la posición original si falta espacio</string>
   <string name="privacy_fallback_note">Si se desactiva, los iconos siguen moviéndose aunque haya poco espacio. Pueden superponerse al reloj o a las notificaciones.</string>
+    <string name="battery_display">Indicador de batería</string>
+    <string name="battery_icon_only_status_bar">Solo el icono en la barra de estado</string>
+    <string name="battery_icon_only_status_bar_note">Oculta el porcentaje de batería en la barra de estado de la pantalla de inicio, las aplicaciones y la pantalla de bloqueo. Solo se muestra el indicador de batería con el icono de estado en el centro.</string>
+    <string name="battery_icon_only_quick_panel">Solo el icono en el panel rápido</string>
+    <string name="battery_icon_only_quick_panel_note">Oculta también el porcentaje en la parte superior del panel rápido y del panel de notificaciones. Desactiva esta opción para ver el porcentaje al desplegar el panel.</string>
     <string name="charging_motion">Mostrar la barra de estado durante la carga</string>
     <string name="charging_motion_note">Conserva la animación de carga y desplaza los iconos junto a la batería. Los cambios se aplican a la próxima animación.</string>
   <string name="color_grouping">Unidad de color</string>

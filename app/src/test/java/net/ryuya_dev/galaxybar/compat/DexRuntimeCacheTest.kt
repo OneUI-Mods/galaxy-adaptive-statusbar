@@ -21,6 +21,14 @@ class DexRuntimeCacheTest {
     }
 
     @Test
+    fun nativeBatteryProviderAcceptsOnlyCurrentRule() {
+        val rule = GalaxyBarDexResolvers.RULE_NATIVE_BATTERY_VIEW
+        assertEquals("native-battery-view-v2", rule)
+        assertTrue(rule in DexKitConfig.FEATURE_PREFIXES)
+        assertTrue(DexKitConfig.FEATURE_PREFIXES.none { "native-battery-view-v1".startsWith(it) })
+    }
+
+    @Test
     fun batchQueryOpensSingleBridgeForThreeCacheMissesAndUsesMemoryCacheAfterward() {
         val apk = "/system_ext/priv-app/SystemUI/SystemUI.apk"
         val bridgeOpens = AtomicInteger()

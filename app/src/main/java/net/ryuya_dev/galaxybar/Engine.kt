@@ -57,7 +57,7 @@ import kotlin.math.log
 import kotlin.math.max
 import kotlin.math.min
 
-/* UI thread snapshots geometry; one worker captures and analyzes; UI thread applies colors. */
+/* UIスレッドで座標を取得し、単一のワーカーでキャプチャと解析を行い、UIスレッドで配色する。 */
 class Engine(root: View) {
     private val root: View
     private val context: Context
@@ -87,9 +87,8 @@ class Engine(root: View) {
                         ChargingMotion.configure(false)
                     if (uri != null && "privacy_motion" == uri.getLastPathSegment())
                         PrivacySlide.configure(false)
-                    // A toggle invalidates the old session before the worker can read the new
-                    // setting.
-                    // This also handles OFF→ON faster than a capture or a provider round trip.
+                    // ワーカーが設定を読む前に旧セッションを無効化する。
+                    // キャプチャや設定取得より短い間隔でオフからオンに戻した場合も対象になる。
                     val key: String? = if (uri == null) null else uri.getLastPathSegment()
                     if (uri == null || uri == ConfigProvider.URI || "enabled" == key)
                         suspendColors()
@@ -147,7 +146,7 @@ class Engine(root: View) {
     private val texts: MutableSet<TextView?>? =
         Collections.newSetFromMap<TextView?>(IdentityHashMap<TextView?, Boolean?>())
     private val previous: MutableMap<String?, Int?> = ConcurrentHashMap<String?, Int?>()
-    // Accessed only by the capture worker; reset with the analysis generation.
+    // キャプチャ用ワーカーだけが使用し、解析世代の変更時にリセットする。
     private val automaticStates = HashMap<String, AutomaticColorGrouping.State>()
     private val automaticPartColors = HashMap<String, Int>()
     private val fades: MutableMap<String?, ColorFade?> = HashMap<String?, ColorFade?>()
@@ -255,8 +254,7 @@ class Engine(root: View) {
                 main,
                 Consumer { newBackground: Boolean? ->
                     epoch++
-                    // A new visible surface has its own palette. Its opacity fade handles the
-                    // handoff; never interpolate its first decision from the previous screen.
+                    // 画面の切り替えは不透明度のフェードで行い、初回の配色に前の画面の色を混ぜない。
                     choreographer!!.removeFrameCallback(fadeFrame)
                     fadeScheduled = false
                     fadeTargets = java.util.Collections.emptyList<Engine.Target?>()
@@ -302,8 +300,8 @@ class Engine(root: View) {
         if (hz != 5 && hz != 10 && hz != 15 && hz != 30) hz = 10
         if (availability.powerSave || unchangedFrames >= 20 || protectedContent) hz = 5
         val requestedIntervalMs = max(33, 1000 / hz).toLong()
-        // OFF/sleep still reach normal teardown immediately. New palettes and fast Home Up
-        // callbacks do not bypass the capture budget while the compositor is under pressure.
+        // 無効化やスリープ時は直ちに停止する。描画負荷が高い場合は配色の変更や
+        // Home Up からの連続通知でもキャプチャ間隔を守る。
         if (!busy && !asleep && config.getBoolean("enabled") && !stopped) {
             val wait = capturePacing.delayMs(SystemClock.elapsedRealtime(), requestedIntervalMs)
             if (wait > 0L) {
@@ -342,7 +340,7 @@ class Engine(root: View) {
                         !asleep &&
                         (moving || crop.top == 0) &&
                         crop.height() < root.getResources().getDisplayMetrics().heightPixels / 4
-                // Other rotations retain standard colors until the capture mapping is verified.
+                // 座標の対応を確認していない画面の向きでは純正色を維持する。
                 val currentDisplay = root.display
                 allowed = allowed && currentDisplay != null &&
                     currentDisplay.displayId == 0 && currentDisplay.rotation == Surface.ROTATION_0
@@ -437,8 +435,8 @@ class Engine(root: View) {
             busy = false
             fail(t)
         }
-        // Screen/unlock broadcasts and settings notifications resume a suspended loop.
-        // Retry unreadable settings only while the screen is available, never on a sleep timer.
+        // 画面状態・ロック解除・設定変更の通知で処理を再開する。
+        // 設定取得の再試行は画面を使える間に限り、スリープ中はタイマーを使わない。
         wakeups.afterTurn(
             !asleep,
             configurationLoaded,
@@ -470,7 +468,7 @@ class Engine(root: View) {
                     if (!closed && revision == configRevision) {
                         configurationLoaded = false
                         suspendColors()
-                        // A transient provider failure gets the normal visible-screen retry.
+                        // 設定取得の一時的な失敗は画面表示中に再試行する。
                         state = "Waiting for settings"
                         wakeups.request()
                     }
@@ -486,13 +484,19 @@ class Engine(root: View) {
                 ColorGrouping.fromPreference(fresh.getString(ColorGrouping.KEY))
         config = fresh
         configurationLoaded = true
+        val enabled = fresh.getBoolean("enabled")
+        val statusBarIconOnly = enabled && fresh.getBoolean(BatteryIconOnly.KEY, false)
+        val quickPanelIconOnly = enabled && fresh.getBoolean(BatteryIconOnly.QUICK_PANEL_KEY, false)
+        if (BatteryIconOnly.configure(statusBarIconOnly, quickPanelIconOnly)) {
+            pendingTargetReset = true
+            immediateCapture = true
+        }
         if (pendingTargetReset || groupingChanged) {
             paletteEpoch++
             epoch++
             restore()
             pendingTargetReset = false
         }
-        val enabled = fresh.getBoolean("enabled")
         NotificationIconRepair.configure(NotificationIconStyle.fromPreference(fresh.getString(NotificationIconStyle.KEY)))
         if (enabled != wasEnabled) {
             epoch++
@@ -530,9 +534,9 @@ class Engine(root: View) {
         disabled.putBoolean("enabled", false)
         config = disabled
         wasEnabled = false
+        if (BatteryIconOnly.configure(false, false)) pendingTargetReset = true
         motion.configure(false)
-        // Restore through the live adapters before unregistering their hooks and clearing
-        // baselines.
+        // フック解除と基準値の消去より前に、稼働中のアダプターで表示を復元する。
         restore()
         HookEntry.disableColors()
         updateRenderState()
@@ -606,8 +610,8 @@ class Engine(root: View) {
             if (!configurationLoaded && now - lastConfig > 750) {
                 refreshConfig(revision)
             }
-            // A scheduling snapshot never grants access to display content. Recheck the live
-            // power and keyguard state on the worker before each capture or palette handoff.
+            // 予約時の状態だけに頼らず、キャプチャや配色の受け渡しの直前に
+            // ワーカー側でも電源とロック状態を確認する。
             val displayCheckGeneration = displayGeneration
             val shouldCheckDisplay = displayAvailability?.canSample == true && config.getBoolean("enabled")
             val canUseDisplay = shouldCheckDisplay &&
@@ -862,7 +866,7 @@ class Engine(root: View) {
                 main.post(Runnable { fail(error) })
             }
             busy = false
-            // A palette request during capture waits for completion instead of polling at 16ms.
+            // キャプチャ中の配色要求は定期確認を行わず、処理の完了を待つ。
             if (immediateCapture) main.post { wakeups.workerFinished() }
         }
     }
@@ -885,7 +889,7 @@ class Engine(root: View) {
                     capturePacing.minimumRestMs() +
                     " ms" +
                     (if (Build.VERSION.SDK_INT == 37) NativeBatteryView.health()
-                    else "\nBattery: " + BatteryAdapter.health()) +
+                    else "\nBattery: " + BatteryAdapter.health() + "; iconOnly=" + BatteryIconOnly.statusSummary()) +
                     "\nFade: " +
                     config.getInt("fade_ms", ColorFade.DEFAULT_DURATION_MS) +
                     " ms" +
@@ -922,7 +926,7 @@ class Engine(root: View) {
                     area(view, area) &&
                     !area.isEmpty()
             ) {
-                val drawing = NativeBatteryView.drawingArea(view, area, geometry.shape!!)
+                val drawing = NativeBatteryView.drawingArea(view, area, geometry.shape)
                 out.add(
                     Engine.Target(
                         view,
@@ -1466,7 +1470,7 @@ class Engine(root: View) {
         Hooks.log("GalaxyBar: " + lastError)
     }
 
-    /** Existing status-bar layout events also cover native unlock handovers without a broadcast. */
+    /** 通知を伴わない純正のロック解除も、ステータスバーのレイアウト変更で検出する。 */
     fun availabilityChanged() {
         if (displayAvailability?.canSample == false) checkDisplayAvailability()
     }
