@@ -25,6 +25,7 @@ import android.os.SystemClock
 import android.os.Trace
 import android.os.UserManager
 import net.ryuya_dev.galaxybar.compat.compatibleName
+import net.ryuya_dev.galaxybar.hook.DeoptFeature
 import net.ryuya_dev.galaxybar.hook.HookCallback
 import net.ryuya_dev.galaxybar.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxybar.hook.HookCallback.Unhook
@@ -43,7 +44,7 @@ import kotlin.math.log
 import kotlin.math.max
 import kotlin.math.min
 
-/* Observes One UI's final task-window transform after both standard and Home Up calculators. */
+/** 標準処理と Home Up の計算を経た、タスクウィンドウの最終的な変形を監視する。 */
 class LauncherMotion(
     context: Context,
     loader: ClassLoader,
@@ -202,6 +203,9 @@ class LauncherMotion(
         }
     }
 
+    internal val awaitingInitialConfiguration: Boolean
+        get() = registered && appliedRevision < 0
+
     fun readyForHotReload(): Boolean =
         registered && appliedRevision == revision && !failed &&
             sessions.values.none { it?.ended == false } && !overview.ownsCard()
@@ -229,7 +233,8 @@ class LauncherMotion(
             failed = !protection.allowsHooks()
         } else if (!enabled && !failed && protection.allowsHooks()) {
             protection.arm()
-            install()
+            // 通常起動ではコンストラクタを抜けた後に、設定に応じて初めて登録する。
+            Hooks.withDeoptSession(DeoptFeature.LAUNCHER, loader, context) { install() }
             enabled = true
         }
     }
@@ -263,6 +268,7 @@ class LauncherMotion(
                             try {
                                 applyConfiguration(requested, binder)
                                 appliedRevision = request
+                                protection.markStartupHealthy()
                             } catch (error: Throwable) {
                                 fail(error)
                             }
@@ -386,9 +392,8 @@ class LauncherMotion(
                             val opening = fields.forward.get(receiver) as Boolean
                             if (opening != s.opening) {
                                 s.opening = opening
-                                s.spring =
-                                    true // A changed native target invalidates the old end-time
-                                // estimate.
+                                // 遷移先が変わると、それまでの終了時刻の予測は使えない。
+                                s.spring = true
                             }
                             if (!s.spring && !s.interactive && s.duration > 0)
                                 remaining = max(0f, s.duration - (now - s.started))
@@ -429,7 +434,7 @@ class LauncherMotion(
         for (method in HookCompatibility.playerFinishMethods(Build.VERSION.SDK_INT)!!) hooks.add(
             Reflect.findAndHookMethod(player, method!!, finish),
         )
-        // Catch/moving can run with the old AnimatorSet paused, before any start/startSpring call.
+        // start や startSpring の前に、以前の AnimatorSet を一時停止したまま移動が始まる場合がある。
         val gesture: HookCallback =
             object : HookCallback() {
                 override fun beforeHookedMethod(p: MethodHookParam) {
@@ -537,8 +542,7 @@ class LauncherMotion(
     private fun end(s: LauncherMotion.Session) {
         if (s.ended) return
         s.ended = true
-        // The stock input reaches its player and animator set. Keeping it would hold every finished
-        // transition, and the callbacks other modules added to it, for the life of the process.
+        // 入力からプレイヤーとアニメーションを参照できるため、終了後は他のモジュールのコールバックごと解放する。
         s.input = null
         send(
             MotionFrame(
@@ -653,6 +657,7 @@ class LauncherMotion(
     }
 
     private fun disable() {
+        if (enabled) Hooks.retireDeoptSession(DeoptFeature.LAUNCHER)
         enabled = false
         overview.stop()
         if (heartbeatDue != 0L) {

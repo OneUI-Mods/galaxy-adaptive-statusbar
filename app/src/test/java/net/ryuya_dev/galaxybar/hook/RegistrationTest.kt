@@ -13,6 +13,7 @@ import java.util.ArrayList
 import java.util.HashSet
 import java.util.function.Consumer
 import kotlin.jvm.JvmField
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -34,6 +35,8 @@ open class RegistrationTest {
         @JvmField var unhooked: Int = 0
         @JvmField var failAt: Int = -1
         @JvmField val ids: MutableList<String?> = ArrayList<String?>()
+        val deoptAttempts = mutableListOf<Executable>()
+        var deoptResult = true
 
         open fun api(version: Int): XposedInterface {
             return Proxy.newProxyInstance(
@@ -42,6 +45,10 @@ open class RegistrationTest {
                 InvocationHandler { o: Any?, m: Method, a: Array<Any?>? ->
                     if (m!!.getName() == "getApiVersion") return@InvocationHandler version
                     if (m!!.getName() == "log") return@InvocationHandler null
+                    if (m.name == "deoptimize") {
+                        deoptAttempts.add(a!![0] as Executable)
+                        return@InvocationHandler deoptResult
+                    }
                     if (m!!.getName() == "hook") {
                         val target: Executable? = a!![0] as Executable?
                         return@InvocationHandler Proxy.newProxyInstance(
@@ -86,6 +93,74 @@ open class RegistrationTest {
                 },
             ) as XposedInterface
         }
+    }
+
+    @After
+    fun retireSessions() = Hooks.retireDeoptSessions()
+
+    @Test
+    fun recordsSuccessfulMethodsAndSeparatesDeferredHooks() {
+        val framework = Framework()
+        Hooks.attach(framework.api(102))
+        val loader = requireNotNull(Sample::class.java.classLoader)
+        val callback = object : HookCallback() {}
+        val first = Sample::class.java.getDeclaredMethod("selected")
+        val second = Sample::class.java.getDeclaredMethod("untouched")
+        val deferred = Hooks.withDeoptSession(DeoptFeature.SYSTEM_UI, loader, null) { lifecycle ->
+            Hooks.hook(Sample::class.java.getDeclaredConstructor(), callback)
+            Hooks.deferredRegistration(DeoptFeature.DEX17, loader) { Hooks.hook(first, callback) }(null)
+            assertEquals(1, lifecycle.recordedMethodCount)
+            framework.failAt = framework.registered.size
+            assertThrows(IllegalStateException::class.java) { Hooks.hook(second, callback) }
+            assertEquals(1, lifecycle.recordedMethodCount)
+            framework.failAt = -1
+            Hooks.deferredRegistration(DeoptFeature.DEX17, loader) { Hooks.hook(second, callback) }
+        }
+        deferred(null)
+        Hooks.withDeoptSession(DeoptFeature.DEX17, loader, null) { assertEquals(1, it.recordedMethodCount) }
+        Hooks.withDeoptSession(DeoptFeature.SYSTEM_UI, loader, null) { assertEquals(1, it.recordedMethodCount) }
+    }
+
+    @Test
+    fun retiredCallbacksCannotInstallIntoReplacementSessions() {
+        Hooks.attach(Framework().api(102))
+        val loader = requireNotNull(Sample::class.java.classLoader)
+        val installed = mutableListOf<String>()
+        val lifecycle = Hooks.withDeoptSession(DeoptFeature.SYSTEM_UI, loader, null) {
+            Hooks.deferredRegistration(DeoptFeature.DEX17, loader) { installed.add("lifecycle") }
+        }
+        fun colorRegistration(name: String) = Hooks.withDeoptSession(DeoptFeature.COLORS, loader, null) {
+            Hooks.deferredRegistration(DeoptFeature.DEX17_COLORS, loader) { installed.add(name) }
+        }
+        val old = colorRegistration("old")
+        Hooks.retireDeoptSession(DeoptFeature.COLORS)
+        val current = colorRegistration("current")
+        old(null)
+        lifecycle(null)
+        current(null)
+        Hooks.retireDeoptSessions()
+        current(null)
+        lifecycle(null)
+        assertEquals(listOf("lifecycle", "current"), installed)
+    }
+
+    @Test
+    fun synchronousDeoptChecksNewFailuresButSkipsDuplicateAttempts() {
+        val framework = Framework()
+        Hooks.attach(framework.api(102))
+        val loader = requireNotNull(Sample::class.java.classLoader)
+        val first = Sample::class.java.getDeclaredMethod("selected")
+        val second = Sample::class.java.getDeclaredMethod("untouched")
+        Hooks.withDeoptSession(DeoptFeature.COLORS, loader, null) {
+            Hooks.deoptimize(first)
+            Hooks.deoptimize(first)
+            framework.deoptResult = false
+            assertThrows(IllegalStateException::class.java) { Hooks.deoptimize(second) }
+            Hooks.deoptimize(second)
+            assertEquals(listOf(first, second), framework.deoptAttempts)
+        }
+        assertThrows(IllegalStateException::class.java) { Hooks.deoptimize(first) }
+        assertEquals(3, framework.deoptAttempts.size)
     }
 
     @Test

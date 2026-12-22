@@ -19,6 +19,7 @@ import android.widget.ImageView
 import net.ryuya_dev.galaxybar.compat.DexRuntimeCache
 import net.ryuya_dev.galaxybar.compat.DexSymbols
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
+import net.ryuya_dev.galaxybar.hook.DeoptFeature
 import net.ryuya_dev.galaxybar.hook.HookCallback
 import net.ryuya_dev.galaxybar.hook.HookCallback.MethodHookParam
 import net.ryuya_dev.galaxybar.hook.HookCallback.Unhook
@@ -31,7 +32,6 @@ import io.github.libxposed.api.XposedModuleInterface.HotReloadingParam
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam
 import io.github.libxposed.api.XposedModuleInterface.PackageReadyParam
 import kotlin.jvm.JvmStatic
-import kotlin.math.log
 
 class HookEntry : XposedModule() {
     private var processName: String? = null
@@ -123,6 +123,7 @@ class HookEntry : XposedModule() {
             if (motion == null || context == null) {
                 val pending = reconnectState ?: return@run false
                 param.setSavedInstanceState(pending)
+                Hooks.retireDeoptSessions()
                 DexSymbols.cancelPendingPreparation()
                 reconnectState = null
                 return@run true
@@ -135,6 +136,7 @@ class HookEntry : XposedModule() {
                     val (wanted, endpoint) = motion.currentConfiguration()
                     param.setSavedInstanceState(arrayOf(context, loader, wanted, endpoint))
                 }) return@run false
+            Hooks.retireDeoptSessions()
             motion.close()
             launcherMotion = null
             launcherHost = null
@@ -279,9 +281,14 @@ class HookEntry : XposedModule() {
             protection = guard
             if (!guard.allowsHooks()) return false
             Hooks.enableRetirement()
-            launcherMotion = LauncherMotion(context, loader, guard, configuration)
+            val motion = Hooks.withDeoptSession(DeoptFeature.LAUNCHER, loader, context) {
+                LauncherMotion(context, loader, guard, configuration)
+            }
+            launcherMotion = motion
             launcherHost = context
             launcherLoader = loader
+            // 通常起動で設定を取得中の場合は、取得後のフック登録完了まで正常判定を待つ。
+            if (!motion.awaitingInitialConfiguration) guard.markStartupHealthy()
             return true
         }
 
@@ -291,18 +298,22 @@ class HookEntry : XposedModule() {
             if (!guard.allowsHooks()) return false
             Hooks.enableRetirement()
             systemLoader = loader
-            if (isLegacyPlatform()) {
-                legacyNotificationIcons = LegacyNotificationIcons(context, loader, guard)
-                    .also(LegacyNotificationIcons::start)
-            } else {
-                installHooks(loader)
-                if (root != null) attachRoot(root)
+            Hooks.withDeoptSession(DeoptFeature.SYSTEM_UI, loader, context) {
+                if (isLegacyPlatform()) {
+                    legacyNotificationIcons = LegacyNotificationIcons(context, loader, guard)
+                        .also(LegacyNotificationIcons::start)
+                } else {
+                    installHooks(loader)
+                    if (root != null) attachRoot(root)
+                }
             }
             systemHost = context
+            guard.markStartupHealthy()
             return true
         }
 
         private fun removeSystemUiHooks() {
+            Hooks.retireDeoptSessions()
             main.removeCallbacksAndMessages(null)
             for ((view, watch) in clockWatches.entries.toList()) watch.detach(view)
             clockWatches.clear()
@@ -324,6 +335,7 @@ class HookEntry : XposedModule() {
 
         @JvmStatic
         fun stopHooks(error: Throwable?) {
+            Hooks.retireDeoptSessions()
             if (HookEntry.engine != null) {
                 try {
                     HookEntry.engine!!.close()
@@ -341,11 +353,14 @@ class HookEntry : XposedModule() {
 
         @JvmStatic
         @Throws(Throwable::class)
-        private fun installHooks(loader: ClassLoader?) {
+        private fun installHooks(loader: ClassLoader) {
             BatteryIconOnly.installLegacy(loader)
             BatteryIconOnly.installChargingChip(loader)
             if (fullSystemUiContract(loader) && Build.VERSION.SDK_INT == 37) {
-                scheduleSystemUiDexFeatures(loader)
+                scheduleSystemUiDexFeatures(loader, DeoptFeature.DEX17) {
+                    BatteryIconOnly.installCompose(loader)
+                    NativeBatteryView.installObservation(loader)
+                }
             }
             val clock = Reflect.findClass(CLOCK, loader)
             check(View::class.java.isAssignableFrom(clock))
@@ -378,8 +393,14 @@ class HookEntry : XposedModule() {
         @Throws(Exception::class)
         fun enableColors() {
             if (HookRegistry.colorCount() != 0) return
+            val loader = checkNotNull(systemLoader)
             if (HookEntry.protection != null) HookEntry.protection!!.arm()
-            val loader = systemLoader
+            Hooks.withDeoptSession(DeoptFeature.COLORS, loader, systemHost) {
+                installColorHooks(loader)
+            }
+        }
+
+        private fun installColorHooks(loader: ClassLoader) {
             if (!fullSystemUiContract(loader)) {
                 if (ModernTintAdapter.hasBindingContract(loader)) ModernTintAdapter.install(loader)
                 if (DexSymbols.provesOwner(loader, NOTIFICATION_ICON)) {
@@ -392,17 +413,17 @@ class HookEntry : XposedModule() {
                 }
                 return
             }
-            ModernTintAdapter.install(HookEntry.systemLoader)
-            NotificationIconTintAdapter.install(HookEntry.systemLoader)
-            NotificationIconRepair.install(HookEntry.systemLoader)
-            NetworkSpeedTintAdapter.install(HookEntry.systemLoader)
-            if (Build.VERSION.SDK_INT != 37 || GalaxyBarDexResolvers.isSystemUiPrepared()) {
-                PrivacySlide.install(HookEntry.systemLoader)
-                ChargingMotion.install(HookEntry.systemLoader)
-            } else {
-                scheduleSystemUiDexFeatures(HookEntry.systemLoader)
+            ModernTintAdapter.install(loader)
+            NotificationIconTintAdapter.install(loader)
+            NotificationIconRepair.install(loader)
+            NetworkSpeedTintAdapter.install(loader)
+            if (Build.VERSION.SDK_INT == 37) {
+                scheduleSystemUiDexFeatures(loader, DeoptFeature.DEX17_COLORS) {
+                    PrivacySlide.install(loader)
+                    ChargingMotion.install(loader)
+                }
             }
-            BatteryAdapter.install(HookEntry.systemLoader)
+            BatteryAdapter.install(loader)
             HookRegistry.hook(
                 ImageView::class.java,
                 "setColorFilter",
@@ -443,6 +464,8 @@ class HookEntry : XposedModule() {
 
         @JvmStatic
         fun disableColors() {
+            Hooks.retireDeoptSession(DeoptFeature.COLORS)
+            Hooks.retireDeoptSession(DeoptFeature.DEX17_COLORS)
             val hadHooks: Boolean = HookRegistry.colorCount() != 0
             PrivacySlide.reset()
             ChargingMotion.reset()
@@ -456,29 +479,16 @@ class HookEntry : XposedModule() {
             if (hadHooks) Hooks.log("GalaxyBar: color hooks disabled count=0")
         }
 
-        /**
-         * Android 17 向けの SystemUI 3 機能（NativeBatteryView / PrivacySlide / ChargingMotion）を
-         * メインスレッド同期スキャンなしで導入する。キャッシュヒット時は即適用、ミス時はバックグラウンド一括解析後に反映する。
-         */
-        private fun scheduleSystemUiDexFeatures(loader: ClassLoader?) {
-            if (loader == null || Build.VERSION.SDK_INT != 37) return
-            if (GalaxyBarDexResolvers.isSystemUiPrepared()) {
-                BatteryIconOnly.installCompose(loader)
-                NativeBatteryView.installObservation(loader)
-                if (HookRegistry.colorCount() != 0) {
-                    PrivacySlide.install(loader)
-                    ChargingMotion.install(loader)
-                }
-                return
-            }
+        /** Android 17 の一括解析を共有し、常駐フックとカラーの登録は別々に管理する。 */
+        private fun scheduleSystemUiDexFeatures(
+            loader: ClassLoader,
+            feature: DeoptFeature,
+            install: () -> Unit,
+        ) {
+            val register = Hooks.deferredRegistration(feature, loader, install)
             GalaxyBarDexResolvers.prepareSystemUiFeaturesAsync {
-                if (systemLoader !== loader || protection?.allowsHooks() == false) return@prepareSystemUiFeaturesAsync
-                BatteryIconOnly.installCompose(loader)
-                NativeBatteryView.installObservation(loader)
-                if (HookRegistry.colorCount() != 0) {
-                    PrivacySlide.install(loader)
-                    ChargingMotion.install(loader)
-                }
+                if (systemLoader !== loader || protection?.allowsHooks() != true) return@prepareSystemUiFeaturesAsync
+                register(systemHost)
             }
         }
 

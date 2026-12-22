@@ -5,11 +5,12 @@ import android.database.ContentObserver
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import net.ryuya_dev.galaxybar.hook.DeoptFeature
 import net.ryuya_dev.galaxybar.hook.Hooks
 
-/** Keeps notification icon repair independent of display sampling and launcher hooks on One UI 7. */
+/** One UI 7 では画面のサンプリングやランチャーのフックから独立して通知アイコンを補正する。 */
 internal class LegacyNotificationIcons(
-    context: Context,
+    private val context: Context,
     private val loader: ClassLoader,
     private val guard: CrashGuard,
 ) : AutoCloseable {
@@ -60,13 +61,17 @@ internal class LegacyNotificationIcons(
         )
         if (installed) return
         guard.arm()
-        check(NotificationIconRepair.install(loader)) { "Notification icon repair unavailable" }
+        // 起動後に設定から有効化された場合も、登録したメソッドを解析対象に含める。
+        Hooks.withDeoptSession(DeoptFeature.SYSTEM_UI, loader, context) {
+            check(NotificationIconRepair.install(loader)) { "Notification icon repair unavailable" }
+        }
         installed = true
         NotificationIconRepair.refreshVisible()
         Hooks.log("GalaxyBar: One UI 7 notification icon repair enabled")
     }
 
     private fun disable() {
+        if (installed) Hooks.retireDeoptSession(DeoptFeature.SYSTEM_UI)
         HookRegistry.clearColors()
         NotificationIconRepair.reset()
         guard.disarm()

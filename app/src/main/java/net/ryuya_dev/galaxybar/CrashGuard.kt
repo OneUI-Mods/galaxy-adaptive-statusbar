@@ -1,20 +1,26 @@
 package net.ryuya_dev.galaxybar
 
 import android.app.ActivityManager
+import android.app.Application
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings.Global
 import android.util.AtomicFile
+import dev.ryuya.xposedkit.AppCrashGuard
 import net.ryuya_dev.galaxybar.hook.Hooks
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 import java.util.ArrayList
 import java.util.Properties
 import java.util.concurrent.LinkedBlockingQueue
@@ -23,14 +29,16 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.ThreadFactory
 import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmStatic
-import kotlin.math.log
 
-/*
- * Checked before color hooks are installed. No polling, wake locks, or uncaught-handler changes.
- */
+/** 起動時の登録失敗と、フック有効中の異常終了を別々に監視する。 */
 class CrashGuard private constructor(context: Context) {
     private val context: Context
     private val file: AtomicFile
+    private val startupFile: File
+    private var startupBlocked = false
+    private var pendingStartup: (() -> Unit)? = null
+    private val blockCause: String
+        get() = if (startupBlocked) "startup_crash_guard" else state.cause
     private val reports = ThreadPoolExecutor(
         1, 1, 10, TimeUnit.SECONDS, LinkedBlockingQueue<Runnable>(),
         ThreadFactory { task -> Thread(task, "GalaxyBarGuardReport") },
@@ -44,6 +52,7 @@ class CrashGuard private constructor(context: Context) {
 
     internal fun retire() {
         synchronized(receiverLock) { retired = true }
+        pendingStartup = null
         unregisterUnlockReceiver()
         reports.shutdown()
     }
@@ -66,18 +75,41 @@ class CrashGuard private constructor(context: Context) {
         this.context = context
         val device = context.createDeviceProtectedStorageContext()
         file = AtomicFile(File(device.getFilesDir(), "galaxybar-crash-guard.properties"))
+        val processSuffix = Uri.encode(Application.getProcessName())
+        startupFile = File(device.filesDir, "galaxybar_startup_guard_${processSuffix}.properties")
     }
 
-    fun allowsHooks(): Boolean {
-        return !state.blocked
+    fun allowsHooks(): Boolean = !state.blocked && !startupBlocked
+
+    private fun beginStartupAttempt(now: Long) {
+        val startupGuard = AppCrashGuard(startupFile.name, "GalaxyBar")
+        // 既存の終了履歴判定で取得したバージョンを使い、ホスト情報の再照会を避ける。
+        val hostSignature = "${Build.FINGERPRINT}|${context.packageName}|${state.hostVersion}"
+        val resetEpoch = resetEpochFor(state.resetToken)
+        startupBlocked = !startupGuard.beginAttempt(
+            startupFile, BuildConfig.VERSION_CODE, hostSignature, resetEpoch, now,
+        )
+        if (!startupBlocked) {
+            pendingStartup = {
+                startupGuard.markHealthy(startupFile, BuildConfig.VERSION_CODE, hostSignature, resetEpoch)
+            }
+        }
+    }
+
+    /** 同じ試行の登録完了だけを記録し、通常の異常終了の監視は継続する。 */
+    internal fun markStartupHealthy() {
+        if (!allowsHooks()) return
+        pendingStartup?.invoke()
+        pendingStartup = null
     }
 
     @Throws(IOException::class)
     fun arm() {
         val pid = Process.myPid()
         if (armed) return
+        check(!startupBlocked) { "Startup protection is active" }
         state.arm(pid, System.currentTimeMillis())
-        save() // Durable before enabling color or launcher hooks.
+        save() // カラーまたはランチャーのフックを有効にする前に永続化する。
         armed = true
     }
 
@@ -98,6 +130,7 @@ class CrashGuard private constructor(context: Context) {
     }
 
     fun initializationFailed(error: Throwable?) {
+        pendingStartup = null
         if (armed) {
             armed = false
             state.disarm(Process.myPid())
@@ -165,9 +198,9 @@ class CrashGuard private constructor(context: Context) {
 
     private fun publish() {
         val result = Bundle()
-        result.putBoolean("blocked", state.blocked)
+        result.putBoolean("blocked", !allowsHooks())
         result.putInt("count", state.crashes.size)
-        result.putString("cause", state.cause)
+        result.putString("cause", blockCause)
         if (reports.isShutdown) return
         runCatching {
             reports.execute(
@@ -187,6 +220,13 @@ class CrashGuard private constructor(context: Context) {
     }
 
     companion object {
+        /** 未設定時はキットのリセットなしを示す 0、設定済みのトークンは安定した正の値にする。 */
+        internal fun resetEpochFor(token: String): Long {
+            if (token.isEmpty()) return 0L
+            val digest = MessageDigest.getInstance("SHA-256").digest(token.toByteArray())
+            return (ByteBuffer.wrap(digest).long and Long.MAX_VALUE).coerceAtLeast(1L)
+        }
+
         @JvmStatic
         @JvmOverloads
         fun open(context: Context, armOnOpen: Boolean = true): CrashGuard {
@@ -214,7 +254,7 @@ class CrashGuard private constructor(context: Context) {
                         val config = callConfigProvider(context, "config", null, null)
                         if (config != null) reset = config.getString("guard_reset_token", "")
                     } catch (ignored: Throwable) {
-                        /* Companion CE data may be unavailable at startup. */
+                        /* 起動時に設定アプリのデータを読めない場合は前回のトークンを維持する。 */
                     }
                 }
                 val boot = Global.getInt(context.getContentResolver(), Global.BOOT_COUNT, -1)
@@ -241,11 +281,12 @@ class CrashGuard private constructor(context: Context) {
                     context.packageManager.getPackageInfo(context.packageName, 0).longVersionCode
                 }.getOrDefault(0L)
                 guard.state.observe(now, boot, reset, exits, BuildConfig.VERSION_CODE, hostVersion)
-                if (!guard.state.blocked && armOnOpen) {
+                if (!guard.state.blocked) guard.beginStartupAttempt(now)
+                if (guard.allowsHooks() && armOnOpen) {
                     guard.state.arm(Process.myPid(), now)
                     guard.armed = true
                 }
-                guard.save() // Arm durably before executing any color-hook initialization.
+                guard.save() // フック登録前に監視状態を永続化する。
             } catch (error: Throwable) {
                 guard.state.stop("guard_error", System.currentTimeMillis())
                 try {
@@ -256,7 +297,7 @@ class CrashGuard private constructor(context: Context) {
             guard.publishWhenUnlocked()
             Hooks.log(
                 ("GalaxyBar: crash guard " +
-                    (if (guard.state.blocked) "BLOCKED " + guard.state.cause
+                    (if (!guard.allowsHooks()) "BLOCKED " + guard.blockCause
                     else if (guard.armed) "armed" else "idle") +
                     "; recent crashes=" +
                     guard.state.crashes.size),

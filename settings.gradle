@@ -11,13 +11,14 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        maven { url 'https://raw.githubusercontent.com/Android-Mods-Tools/xposed-runtime-kit/maven' }
     }
 }
 
 rootProject.name = 'GalaxyAdaptiveStatusBar'
 include ':app'
 
-// Opt-in, device-only privacy animation probe; not included in any app release.
+// 実機用のプライバシーアニメーション検証は明示時だけ有効にし、配布物には含めない。
 if (providers.gradleProperty('privacyFixture').isPresent()) {
     include ':privacyFixture'
     project(':privacyFixture').projectDir = file('tools/fixtures/privacy')
