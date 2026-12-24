@@ -10,7 +10,7 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 
-/** Fixed, module-owned target list. External callers cannot supply APK paths or queries. */
+/** モジュールで探索対象を固定し、外部から任意の APK や検索条件を指定できないようにする。 */
 class DexKitProvider : ContentProvider() {
     private val worker = BackgroundExecutors.serial("DexKitFirstStartup")
     private val results = ConcurrentHashMap<String, Pair<String, GenerationStore.Result>>()
@@ -61,7 +61,7 @@ class DexKitProvider : ContentProvider() {
             val (generation, files) = identity(pkg) ?: continue
             if (results[pkg]?.first == generation || generation in pending) continue
             val store = GenerationStore(File(context!!.filesDir, "dexkit-bindings/$pkg"))
-            val cached = store.readExisting(generation)?.takeUnless(GenerationStore::isRetryableInterrupted)
+            val cached = store.readExisting(generation)?.takeUnless(GenerationStore::isRetryable)
             if (cached != null) {
                 results[pkg] = generation to cached
                 store.pruneExcept(setOf(generation))
@@ -83,9 +83,7 @@ class DexKitProvider : ContentProvider() {
                                         profile.getInt("sdk") != Build.VERSION.SDK_INT
                                 )
                                     continue
-                                // A profile describes the complete base APK. A previously unknown
-                                // split is not guessed; its classes remain on their existing
-                                // guards.
+                                // プロファイルはベース APK 用なので、未知の分割 APK のクラスは既存の判定に任せる。
                                 val resolved = DexKitEngine.explore(files.first(), profile)
                                 for ((key, value) in resolved) {
                                     if (!output.containsKey(key)) output[key] = value
@@ -96,6 +94,8 @@ class DexKitProvider : ContentProvider() {
                             check(matchedProfile) { "No reviewed Android profile" }
                             output
                         }
+                    // 一時的な失敗は通知による再試行ループを避け、次の問い合わせで再探索する。
+                    if (result.state == "native-unavailable") return@execute
                     results[pkg] = generation to result
                     store.pruneExcept(setOf(generation))
                     context!!
@@ -166,7 +166,7 @@ class DexKitProvider : ContentProvider() {
         }
     }
 
-    /** Only fixed feature families and installed target APK paths can own a cache entry. */
+    /** 既定の機能と導入済みの対象 APK の組み合わせにだけキャッシュを許可する。 */
     private fun feature(method: String, request: Bundle): Bundle {
         val rule = checkNotNull(request.getString("rule"))
         require(rule.length <= 4096 && DexKitConfig.FEATURE_PREFIXES.any { rule.startsWith(it) }) {

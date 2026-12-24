@@ -97,16 +97,46 @@ class ExternalClaimTest {
     }
 
     @Test
-    fun nativeFailureAndCorruptionNeverIssueAnotherClaim() = temporary { directory ->
+    fun nativeFailureReleasesOnlyTheMatchingClaimAndAllowsRecovery() = temporary { directory ->
         val store = GenerationStore(directory)
         val token = store.beginExternal("native").token!!
-        assertTrue(
-            store.finishExternal("native", token, GenerationStore.Result("native-unavailable"))
+        val unavailable = GenerationStore.Result("native-unavailable")
+        assertTrue(store.finishExternal("native", token, unavailable))
+        assertNull(store.readExisting("native"))
+        assertFalse(store.finishExternal("native", token, unavailable))
+
+        val replacement = store.beginExternal("native").token!!
+        assertNotEquals(token, replacement)
+        assertFalse(store.finishExternal("native", token, unavailable))
+        val ready = GenerationStore.Result("ready", mapOf("key" to "value"))
+        assertTrue(store.finishExternal("native", replacement, ready))
+        assertEquals(GenerationStore.ExternalClaim(ready, null), store.beginExternal("native"))
+    }
+
+    @Test
+    fun legacyNativeFailureAllowsNewExternalClaim() = temporary { directory ->
+        val store = GenerationStore(directory)
+        File(directory, GenerationStore.digest("legacy") + ".bin").writeBytes(
+            GenerationStore.encode(GenerationStore.Result("native-unavailable")),
         )
-        assertNull(store.beginExternal("native").token)
+        val token = store.beginExternal("legacy").token!!
+        assertEquals("1", store.readExisting("legacy")?.bindings?.get("attempts"))
+        assertTrue(store.finishExternal("legacy", token, GenerationStore.Result("ready")))
+        assertEquals("ready", store.readExisting("legacy")?.state)
+    }
+
+    @Test
+    fun failureAndCorruptionNeverIssueAnotherClaim() = temporary { directory ->
+        val store = GenerationStore(directory)
+        val token = store.beginExternal("failure").token!!
+        val failed = GenerationStore.Result("failed")
+        assertTrue(store.finishExternal("failure", token, failed))
+        assertEquals(GenerationStore.ExternalClaim(failed, null), store.beginExternal("failure"))
         val broken = store.beginExternal("broken").token!!
         File(directory, GenerationStore.digest("broken") + ".bin").writeText("invalid")
-        assertEquals("corrupt", store.beginExternal("broken").result.state)
+        val claim = store.beginExternal("broken")
+        assertEquals("corrupt", claim.result.state)
+        assertNull(claim.token)
         assertFalse(store.finishExternal("broken", broken, GenerationStore.Result("ready")))
     }
 }

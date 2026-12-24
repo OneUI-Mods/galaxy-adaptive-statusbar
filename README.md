@@ -10,7 +10,7 @@ Galaxyのステータスバーを背景に合わせて白黒に切り替え、�
 
 ## 対応環境
 
-**v0.7.56（versionCode 103）** はAndroid 15（minSdk 35）以降に対応し、Android 17（targetSdk 37）を対象としています。root化した64ビットのGalaxy端末（`arm64-v8a`）と、libxposed API 102に対応するVectorが必要です。
+**v0.7.58（versionCode 105）** はAndroid 15（minSdk 35）以降に対応し、Android 17（targetSdk 37）を対象としています。root化した64ビットのGalaxy端末（`arm64-v8a`）と、libxposed API 102に対応するVectorが必要です。
 
 | 環境 | 使える機能 |
 | --- | --- |

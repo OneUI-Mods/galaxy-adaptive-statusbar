@@ -47,21 +47,42 @@ class GenerationStoreTest {
     }
 
     @Test
-    fun failedAndNativeUnavailableResultsAreTerminal() = temporary { dir ->
+    fun failedExplorationIsTerminal() = temporary { dir ->
         val store = GenerationStore(dir)
-        assertEquals(
-            "failed",
-            store.readOrExplore("failure") { throw IllegalStateException() }.state,
-        )
-        assertEquals("failed", store.readOrExplore("failure") { error("must not retry") }.state)
-        assertEquals(
-            "native-unavailable",
-            store.readOrExplore("native") { throw UnsatisfiedLinkError() }.state,
-        )
-        assertEquals(
-            "native-unavailable",
-            store.readOrExplore("native") { error("must not retry") }.state,
-        )
+        val failed = store.readOrExplore("failure") { throw IllegalStateException() }
+        assertEquals("failed", failed.state)
+        assertFalse(GenerationStore.isRetryable(failed))
+        assertEquals(failed, store.readExisting("failure"))
+        assertEquals(failed, store.readOrExplore("failure") { throw AssertionError("再探索された") })
+    }
+
+    @Test
+    fun nativeFailureDoesNotPersistOrExhaustInterruptionLimit() = temporary { dir ->
+        val store = GenerationStore(dir)
+        repeat(GenerationStore.MAX_INTERRUPTED_ATTEMPTS) {
+            val result = store.readOrExplore("native") { throw UnsatisfiedLinkError() }
+            assertEquals("native-unavailable", result.state)
+            assertTrue(GenerationStore.isRetryable(result))
+            assertNull(store.readExisting("native"))
+        }
+        val recovered = store.readOrExplore("native") { mapOf("key" to "value") }
+        assertEquals("ready", recovered.state)
+        assertFalse(GenerationStore.isRetryable(recovered))
+        assertEquals(recovered, store.readExisting("native"))
+    }
+
+    @Test
+    fun legacyNativeFailureRestartsAtFirstAttempt() = temporary { dir ->
+        val store = GenerationStore(dir)
+        val legacy = GenerationStore.Result("native-unavailable")
+        File(dir, GenerationStore.digest("legacy") + ".bin").writeBytes(GenerationStore.encode(legacy))
+        assertEquals(legacy, store.readExisting("legacy"))
+        val recovered = store.readOrExplore("legacy") {
+            assertEquals("1", store.readExisting("legacy")?.bindings?.get("attempts"))
+            mapOf("key" to "value")
+        }
+        assertEquals("ready", recovered.state)
+        assertEquals(recovered, store.readExisting("legacy"))
     }
 
     @Test
@@ -72,6 +93,7 @@ class GenerationStoreTest {
             try {
                 store.readOrExplore("recover") { throw AssertionError("simulated abrupt termination") }
             } catch (_: AssertionError) {}
+            assertTrue(GenerationStore.isRetryable(store.readExisting("recover")!!))
         }
         val recovered = store.readOrExplore("recover") { mapOf("ok" to "yes") }
         assertEquals("ready", recovered.state)
@@ -89,6 +111,7 @@ class GenerationStoreTest {
         }
         assertEquals("interrupted", store.readOrExplore("v1") { error("must not retry") }.state)
         assertFalse(GenerationStore.isRetryableInterrupted(store.readExisting("v1")!!))
+        assertFalse(GenerationStore.isRetryable(store.readExisting("v1")!!))
     }
 
     @Test
@@ -108,6 +131,7 @@ class GenerationStoreTest {
         store.readOrExplore("v1") { emptyMap() }
         File(dir, GenerationStore.digest("v1") + ".bin").writeBytes(byteArrayOf(0, 1))
         assertEquals("corrupt", store.readOrExplore("v1") { error("must not retry") }.state)
+        assertFalse(GenerationStore.isRetryable(store.readExisting("v1")!!))
     }
 
     @Test

@@ -2,19 +2,17 @@ package net.ryuya_dev.galaxybar
 
 import android.app.ActivityManager
 import android.app.Application
-import android.content.BroadcastReceiver
 import android.content.Context
-import android.content.Intent
-import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.os.SystemClock
-import android.os.UserManager
 import android.provider.Settings.Global
 import android.util.AtomicFile
 import dev.ryuya.xposedkit.AppCrashGuard
+import dev.ryuya.xposedkit.CancelHandle
+import dev.ryuya.xposedkit.UnlockGate
 import net.ryuya_dev.galaxybar.hook.Hooks
 import java.io.File
 import java.io.FileOutputStream
@@ -30,9 +28,72 @@ import java.util.concurrent.ThreadFactory
 import kotlin.jvm.JvmOverloads
 import kotlin.jvm.JvmStatic
 
+/** ロック中の通知を一つにまとめ、解除時点の最新状態を送る。 */
+internal class UnlockPublishGate(
+    private val isUnlocked: () -> Boolean,
+    private val whenUnlocked: (onUnlocked: () -> Unit) -> CancelHandle,
+    private val onPublish: () -> Unit,
+    private val onRegistrationError: (Throwable) -> Unit,
+) {
+    private class Registration {
+        var handle: CancelHandle? = null
+    }
+
+    private val lock = Any()
+    private var pending: Registration? = null
+    private var retired = false
+
+    fun publishWhenUnlocked() {
+        if (synchronized(lock) { retired }) return
+        if (isUnlocked()) return publish(null)
+
+        // 登録中にも同期通知や停止があり得るため、先に待機枠だけを確保する。
+        val registration = synchronized(lock) {
+            if (retired || pending != null) return
+            Registration().also { pending = it }
+        }
+        val handle = try {
+            whenUnlocked { publish(registration) }
+        } catch (error: Throwable) {
+            synchronized(lock) {
+                if (pending === registration) pending = null
+            }
+            onRegistrationError(error)
+            return
+        }
+        synchronized(lock) {
+            if (pending === registration) {
+                registration.handle = handle
+                return
+            }
+        }
+        // ハンドルを受け取る前に通知済み、または停止済みなら保管しない。
+        handle.cancel()
+    }
+
+    private fun publish(source: Registration?) {
+        val previous = synchronized(lock) {
+            if (retired || (source != null && pending !== source)) return
+            val handle = pending?.handle
+            pending = null
+            onPublish()
+            handle
+        }
+        // 解除通知より先に直接送信した場合は、ロックの外で残った待機を取り消す。
+        if (source == null) previous?.cancel()
+    }
+
+    fun retire() {
+        val handle = synchronized(lock) {
+            retired = true
+            pending?.handle.also { pending = null }
+        }
+        handle?.cancel()
+    }
+}
+
 /** 起動時の登録失敗と、フック有効中の異常終了を別々に監視する。 */
-class CrashGuard private constructor(context: Context) {
-    private val context: Context
+class CrashGuard private constructor(private val context: Context) {
     private val file: AtomicFile
     private val startupFile: File
     private var startupBlocked = false
@@ -44,35 +105,25 @@ class CrashGuard private constructor(context: Context) {
         ThreadFactory { task -> Thread(task, "GalaxyBarGuardReport") },
     ).apply { allowCoreThreadTimeOut(true) }
 
-    private val receiverLock = Any()
-    private var unlockReceiver: BroadcastReceiver? = null
-    private var retired: Boolean = false
+    private val unlockPublishGate = UnlockPublishGate(
+        isUnlocked = { UnlockGate.isUnlocked(context) },
+        whenUnlocked = { ready -> UnlockGate.whenUnlocked(context, ready) },
+        onPublish = ::publish,
+        onRegistrationError = { Hooks.log("GalaxyBar: unlock receiver registration failed: $it") },
+    )
 
     internal fun readyForHotReload() = reports.activeCount == 0 && reports.queue.isEmpty()
 
     internal fun retire() {
-        synchronized(receiverLock) { retired = true }
+        unlockPublishGate.retire()
         pendingStartup = null
-        unregisterUnlockReceiver()
         reports.shutdown()
-    }
-
-    private fun unregisterUnlockReceiver() {
-        val receiver = synchronized(receiverLock) {
-            unlockReceiver.also { unlockReceiver = null }
-        } ?: return
-        try {
-            context.unregisterReceiver(receiver)
-        } catch (_: IllegalArgumentException) {
-            /* 既に解除済みの場合は無視する。 */
-        }
     }
 
     private var state: CrashLoopState = CrashLoopState()
     private var armed: Boolean = false
 
     init {
-        this.context = context
         val device = context.createDeviceProtectedStorageContext()
         file = AtomicFile(File(device.getFilesDir(), "galaxybar-crash-guard.properties"))
         val processSuffix = Uri.encode(Application.getProcessName())
@@ -124,8 +175,8 @@ class CrashGuard private constructor(context: Context) {
             try {
                 save()
             } catch (ignored: Throwable) {}
-            publishWhenUnlocked()
             Hooks.log("GalaxyBar: guard disarm failed: " + error)
+            publishWhenUnlocked()
         }
     }
 
@@ -158,43 +209,7 @@ class CrashGuard private constructor(context: Context) {
         }
     }
 
-    private fun publishWhenUnlocked() {
-        if (synchronized(receiverLock) { retired }) return
-        if (
-            (context.getSystemService<UserManager?>(UserManager::class.java)?.isUserUnlocked() ==
-                true)
-        ) {
-            publish()
-            return
-        }
-        val receiver: BroadcastReceiver =
-            object : BroadcastReceiver() {
-                private var handled: Boolean = false
-
-                override fun onReceive(c: Context?, i: Intent?) {
-                    if (handled) return
-                    handled = true
-                    unregisterUnlockReceiver()
-                    if (!synchronized(receiverLock) { retired }) publish()
-                }
-            }
-        synchronized(receiverLock) {
-            if (retired || unlockReceiver != null) return
-            unlockReceiver = receiver
-        }
-        try {
-            context.registerReceiver(
-                receiver,
-                IntentFilter(Intent.ACTION_USER_UNLOCKED),
-                Context.RECEIVER_NOT_EXPORTED,
-            )
-        } catch (error: Throwable) {
-            synchronized(receiverLock) {
-                if (unlockReceiver === receiver) unlockReceiver = null
-            }
-            Hooks.log("GalaxyBar: unlock receiver registration failed: $error")
-        }
-    }
+    private fun publishWhenUnlocked() = unlockPublishGate.publishWhenUnlocked()
 
     private fun publish() {
         val result = Bundle()
@@ -245,11 +260,7 @@ class CrashGuard private constructor(context: Context) {
                     guard.state = CrashLoopState.decode(p)
                 }
                 var reset: String = ""
-                if (
-                    (context
-                        .getSystemService<UserManager?>(UserManager::class.java)
-                        ?.isUserUnlocked() == true)
-                ) {
+                if (UnlockGate.isUnlocked(context)) {
                     try {
                         val config = callConfigProvider(context, "config", null, null)
                         if (config != null) reset = config.getString("guard_reset_token", "")

@@ -13,6 +13,7 @@ import java.util.ArrayList
 import java.util.HashSet
 import java.util.function.Consumer
 import kotlin.jvm.JvmField
+import net.ryuya_dev.galaxybar.HookRegistry
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -32,7 +33,8 @@ open class RegistrationTest {
 
     open class Framework {
         @JvmField val registered: MutableList<Executable?> = ArrayList<Executable?>()
-        @JvmField var unhooked: Int = 0
+        val unhookAttempts = mutableListOf<Executable?>()
+        var failFirstUnhook = false
         @JvmField var failAt: Int = -1
         @JvmField val ids: MutableList<String?> = ArrayList<String?>()
         val deoptAttempts = mutableListOf<Executable>()
@@ -76,7 +78,9 @@ open class RegistrationTest {
                                             operation: Method,
                                             arguments: Array<Any?>? ->
                                             if (operation!!.getName() == "unhook") {
-                                                unhooked++
+                                                unhookAttempts.add(target)
+                                                if (failFirstUnhook && unhookAttempts.size == 1)
+                                                    error("simulated unhook failure")
                                                 return@InvocationHandler null
                                             }
                                             if (operation!!.getName() == "getExecutable")
@@ -177,7 +181,7 @@ open class RegistrationTest {
         assertEquals(2, handles.size)
         assertTrue(f.registered.stream().allMatch { m: Executable? -> m!!.getName() == "selected" })
         handles.forEach(Consumer { handle -> handle.unhook() })
-        assertEquals(2, f.unhooked)
+        assertEquals(2, f.unhookAttempts.size)
         assertEquals(2, HashSet<String?>(f.ids).size)
     }
 
@@ -194,7 +198,44 @@ open class RegistrationTest {
             )
             fail()
         } catch (expected: IllegalStateException) {}
-        assertEquals(1, f.unhooked)
+        assertEquals(1, f.unhookAttempts.size)
+    }
+
+    private class Batch {
+        constructor()
+        constructor(value: Int)
+        constructor(value: String)
+
+        fun update() {}
+        fun update(value: Int) {}
+        fun update(value: String) {}
+    }
+
+    @Test
+    fun rollbackContinuesInReverseOrderAndPreservesRegistrationFailure() {
+        val type = Batch::class.java
+        val callback = object : HookCallback() {}
+        fun verify(install: () -> Unit) {
+            val framework = Framework().apply {
+                failAt = 2
+                failFirstUnhook = true
+            }
+            Hooks.attach(framework.api(102))
+            val failure = assertThrows(IllegalStateException::class.java) { install() }
+            assertEquals("simulated registration failure", failure.message)
+            assertEquals(2, framework.registered.size)
+            assertEquals(framework.registered.reversed(), framework.unhookAttempts)
+        }
+
+        verify { Hooks.hookAllMethods(type, "update", callback) }
+        verify { Hooks.hookAllConstructors(type, callback) }
+        verify {
+            HookRegistry.lifecycle(
+                type.getDeclaredMethod("update") to callback,
+                type.getDeclaredMethod("update", Int::class.javaPrimitiveType) to callback,
+                type.getDeclaredMethod("update", String::class.java) to callback,
+            )
+        }
     }
 
     @Test

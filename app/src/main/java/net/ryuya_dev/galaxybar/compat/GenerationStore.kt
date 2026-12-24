@@ -26,7 +26,7 @@ class GenerationStore(
     }
 
     private fun <T> locked(generation: String, block: (File) -> T): T {
-        // mkdirs can return false when another process just created the directory.
+        // 別プロセスが先にディレクトリを作成した場合も mkdirs は false を返す。
         check(directory.isDirectory || directory.mkdirs() || directory.isDirectory) {
             "Cache directory unavailable"
         }
@@ -45,11 +45,20 @@ class GenerationStore(
         }
     }
 
+    /** 旧版が保存した一時的な読み込み失敗は、初回の探索としてやり直す。 */
+    private fun readForAttempt(file: File): Result? =
+        if (file.exists()) read(file).takeUnless { it.state == "native-unavailable" } else null
+
+    /** ネイティブライブラリの読み込み失敗時は、今回のクレームだけを取り消す。 */
+    private fun finishAttempt(file: File, result: Result) {
+        if (result.state == "native-unavailable") Files.deleteIfExists(file.toPath())
+        else write(file, result)
+    }
+
     fun readOrExplore(generation: String, explore: () -> Map<String, String?>): Result =
         locked(generation) { file ->
             var nextAttempt = 1
-            if (file.exists()) {
-                val existing = read(file)
+            readForAttempt(file)?.let { existing ->
                 if (existing.state != "interrupted") return@locked existing
                 val attempts = existing.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1
                 if (attempts >= MAX_INTERRUPTED_ATTEMPTS) return@locked Result("interrupted")
@@ -74,18 +83,17 @@ class GenerationStore(
                 } catch (_: LinkageError) {
                     Result("native-unavailable")
                 }
-            write(file, result)
+            finishAttempt(file, result)
             result
         }
 
     data class ExternalClaim(val result: Result, val token: String?)
 
-    /** The module owns the file even when native exploration runs in a hooked host process. */
+    /** ホストプロセスが探索する場合も、ファイルはモジュール側で管理する。 */
     fun beginExternal(generation: String): ExternalClaim =
         locked(generation) { file ->
             var nextAttempt = 1
-            if (file.exists()) {
-                val result = read(file)
+            readForAttempt(file)?.let { result ->
                 if (result.state != "interrupted") {
                     return@locked ExternalClaim(result, null)
                 }
@@ -113,7 +121,7 @@ class GenerationStore(
             ExternalClaim(Result("interrupted"), token)
         }
 
-    /** A duplicate, stale or lost claimant can never overwrite a completed result. */
+    /** 同じクレームの二重完了や過去のトークンによる上書きを防ぐ。 */
     fun finishExternal(generation: String, token: String, result: Result): Boolean =
         locked(generation) { file ->
             require(result.state in setOf("ready", "failed", "native-unavailable"))
@@ -121,7 +129,7 @@ class GenerationStore(
             val current = read(file)
             if (current.state != "interrupted" || current.bindings[KEY_CLAIM] != token)
                 return@locked false
-            write(file, result)
+            finishAttempt(file, result)
             true
         }
 
@@ -181,6 +189,9 @@ class GenerationStore(
             result.state == "interrupted" &&
                 (result.bindings[KEY_ATTEMPTS]?.toIntOrNull() ?: 1) < MAX_INTERRUPTED_ATTEMPTS
 
+        fun isRetryable(result: Result): Boolean =
+            isRetryableInterrupted(result) || result.state == "native-unavailable"
+
         fun digest(value: String): String {
             val bytes =
                 MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
@@ -216,7 +227,7 @@ class GenerationStore(
 
         fun decode(bytes: ByteArray): Result {
             require(bytes.size <= MAX_BYTES)
-            // Bound decompression before parsing; no Java object deserialization is used.
+            // 展開後のサイズに上限を設け、Java オブジェクトの逆シリアル化を避ける。
             val expanded =
                 GZIPInputStream(ByteArrayInputStream(bytes)).use { input ->
                     val out = ByteArrayOutputStream()

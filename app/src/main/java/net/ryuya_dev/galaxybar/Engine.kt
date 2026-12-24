@@ -763,28 +763,24 @@ class Engine(root: View) {
                             activeTargets.size)
                     main.post(
                         Runnable {
-                            val current = Rect()
-                            if (
-                                !closed &&
-                                    epoch == generation &&
-                                    config.getBoolean("enabled") &&
-                                    !stopped &&
-                                    ((moving && motion.active()) ||
-                                        (!moving &&
-                                            !motion.active() &&
-                                            root.getGlobalVisibleRect(current) &&
-                                            current == crop)) &&
-                                    root.getDisplay().getRotation() == rotation &&
-                                    (context
-                                        .getSystemService<PowerManager?>(PowerManager::class.java)
-                                        ?.isInteractive() == true) &&
-                                    (context
-                                        .getSystemService<KeyguardManager?>(
-                                            KeyguardManager::class.java,
-                                        )
-                                        ?.isKeyguardLocked() == false)
-                            )
-                                try {
+                            try {
+                                val current = Rect()
+                                if (
+                                    !closed &&
+                                        epoch == generation &&
+                                        config.getBoolean("enabled") &&
+                                        !stopped &&
+                                        ((moving && motion.active()) ||
+                                            (!moving &&
+                                                !motion.active() &&
+                                                root.getGlobalVisibleRect(current) &&
+                                                current == crop)) &&
+                                        root.display?.rotation == rotation &&
+                                        context.getSystemService(PowerManager::class.java)
+                                            ?.isInteractive == true &&
+                                        context.getSystemService(KeyguardManager::class.java)
+                                            ?.isKeyguardLocked == false
+                                ) {
                                     if (protectedContent) {
                                         protectedContent = false
                                         motion.configure(config.getBoolean("motion", true))
@@ -797,9 +793,10 @@ class Engine(root: View) {
                                         generation,
                                         rotation,
                                     )
-                                } catch (e: Throwable) {
-                                    fail(e)
                                 }
+                            } catch (e: Throwable) {
+                                fail(e)
+                            }
                         },
                     )
                     if (settings.getBoolean("debug") && now - lastDebug > 3000) {
@@ -1201,8 +1198,7 @@ class Engine(root: View) {
                     (!root.isShown() ||
                         !root.getGlobalVisibleRect(fadeGeometry) ||
                         (fadeGeometry != fadeCrop))) ||
-                root.getDisplay() == null ||
-                root.getDisplay().getRotation() != fadeRotation ||
+                root.display?.rotation != fadeRotation ||
                 (context
                     .getSystemService<PowerManager?>(PowerManager::class.java)
                     ?.isInteractive() != true) ||

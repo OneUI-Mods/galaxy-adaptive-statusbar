@@ -7,7 +7,6 @@ import net.ryuya_dev.galaxybar.hook.Reflect
 import java.lang.reflect.Method
 import java.util.ArrayList
 import kotlin.jvm.JvmStatic
-import kotlin.math.log
 
 /** このモジュールが登録したフックのみを管理する。 */
 object HookRegistry {
@@ -26,13 +25,13 @@ object HookRegistry {
 
     /** 一部の登録に失敗した場合は同じ機能のフックだけを巻き戻す。 */
     internal fun lifecycle(vararg callbacks: Pair<Method, HookCallback>) {
-        val installed = mutableListOf<Unhook?>()
-        try {
-            for ((method, callback) in callbacks) installed.add(Hooks.hook(method, callback))
+        Hooks.withHookTransaction { tx ->
+            val installed = callbacks.map { (method, callback) ->
+                val unhook = Hooks.hook(method, callback)
+                tx.addHook(unhook.handle)
+                unhook
+            }
             lifecycle.addAll(installed)
-        } catch (error: Throwable) {
-            clear(installed)
-            throw error
         }
     }
 

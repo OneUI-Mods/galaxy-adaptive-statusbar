@@ -169,8 +169,8 @@ object DexRuntimeCache {
                 continue
             }
             if (claim.token == null) {
-                // キャッシュヒット時はインメモリへ保持し、中断以外なら以降の IPC を省略する。
-                if (claim.result.state != "interrupted") {
+                // 中断や一時的な読み込み失敗は次回もプロバイダーに問い合わせる。
+                if (claim.result.state != "interrupted" && claim.result.state != "native-unavailable") {
                     memoryCache[memKey] = claim.result
                 }
                 output[rule] = claim.result
@@ -209,7 +209,10 @@ object DexRuntimeCache {
 
         for ((rule, token) in pendingClaims) {
             val explored = exploredResults[rule] ?: GenerationStore.Result("failed")
-            memoryCache[cacheKey(apk, rule)] = explored
+            if (explored.state != "native-unavailable") {
+                memoryCache[cacheKey(apk, rule)] = explored
+            }
+            // 一時的な失敗でも、プロバイダー側のクレームを解放する。
             runCatching { finish(rule, token, explored) }
             output[rule] = explored
         }

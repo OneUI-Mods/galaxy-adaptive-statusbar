@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Matrix
 import android.graphics.Path
@@ -17,6 +18,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Parcel
 import android.os.PowerManager
+import android.os.Process
 import android.os.SystemClock
 import android.view.Choreographer
 import android.view.Choreographer.FrameCallback
@@ -48,7 +50,7 @@ import kotlin.math.floor
 import kotlin.math.log
 import kotlin.math.round
 
-/* SystemUI owns both the real bar and a short-lived, non-interactive rendering of that bar. */
+/** SystemUI が実際のバーと、操作を受け付けない遷移描画用のバーを管理する。 */
 class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean?>) {
     private val root: View
     private val main: Handler
@@ -81,8 +83,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         if (enabled && !active && !closed && !failed && overlay == null &&
             root.isAttachedToWindow && root.isShown && root.display?.state == Display.STATE_ON
         ) {
-            // Prepare the window without a drawing surface. The next handoff can then
-            // show it without synchronously adding a new window in the animation callback.
+            // 描画面を作らずにウィンドウを準備し、アニメーション開始時の同期追加を避ける。
             runCatching {
                 if (keyguard?.isKeyguardLocked == false) addOverlay(View.GONE)
             }.onFailure {
@@ -128,7 +129,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         object : Binder() {
             override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
                 if (code != IBinder.FIRST_CALL_TRANSACTION) return false
-                if (Binder.getCallingUid() != launcherUid)
+                if (!isAuthorizedCaller(Binder.getCallingUid(), launcherUid))
                     throw SecurityException("One UI Home required")
                 val frame = MotionFrame.read(data!!)
                 pending.accumulateAndGet(
@@ -149,7 +150,10 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         context = root.getContext().createWindowContext(root.getDisplay(), windowType, null)
         power = context.getSystemService(PowerManager::class.java)
         keyguard = context.getSystemService(KeyguardManager::class.java)
-        launcherUid = context.getPackageManager().getPackageUid("com.sec.android.app.launcher", 0)
+        launcherUid = resolveLauncherUid {
+            context.packageManager.getPackageUid("com.sec.android.app.launcher", 0)
+        }
+        if (launcherUid < 0) Hooks.log("GalaxyBar: One UI Home not installed, motion disabled")
         windows =
             checkNotNull(context.getSystemService<WindowManager?>(WindowManager::class.java)) {
                 "WindowManager unavailable"
@@ -166,8 +170,12 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         return active
     }
 
-    @SuppressLint("MissingPermission") // The listener is registered from the SystemUI process.
+    @SuppressLint("MissingPermission") // SystemUI プロセスからリスナーを登録する。
     fun configure(enabled: Boolean) {
+        if (launcherUid < 0) {
+            reason = "One UI Home unavailable"
+            return
+        }
         if (this.enabled == enabled) return
         this.enabled = enabled
         failed = false
@@ -226,7 +234,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
             Hooks.log("GalaxyBar: motion disabled: " + error)
             HookEntry.stopHooks(error)
         } finally {
-            // A frame arriving during update must still get a drain, including the final frame.
+            // 更新中に届いたフレームも、最終フレームまで取りこぼさず処理する。
             posted.set(false)
             if (!closed && pending.get() != null) postDrain()
         }
@@ -263,8 +271,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         }
         cancelTerminal()
         if (starting) {
-            // A replacement for the same task preserves the drawing and fade. A different
-            // task must get fresh view placements, even if its animation overlaps in time.
+            // 同一タスクは描画とフェードを引き継ぎ、別タスクでは遷移が重なっても配置を取り直す。
             cancelPreparation()
             if (active) releaseDrawing()
             originalAlpha = root.getAlpha()
@@ -329,8 +336,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         p.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         p.setTitle("GalaxyBar transition")
         p.packageName = "com.android.systemui"
-        // This is SystemUI's own visual-only surface, like its charging ripple. Give it
-        // no input channel and the same trusted-overlay classification as native effects.
+        // 純正の充電エフェクトと同じく、入力を受け取らない信頼済みオーバーレイとして扱う。
         Reflect.callMethod(p, "setTrustedOverlay")
         Reflect.setIntField(
             p,
@@ -498,7 +504,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
 
     fun sampleCrop(): Rect? = Rect().let { if (sampleCrop(it)) it else null }
 
-    /** The caller owns the rectangle, so capture snapshots can outlive this call. */
+    /** 呼び出し元が矩形を所有し、キャプチャ時の範囲を後から参照できるようにする。 */
     fun sampleCrop(out: Rect): Boolean {
         val frame = track.current()
         if (!active || frame == null) return false
@@ -585,8 +591,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
             drawing.opacity = 0f
             drawing.visibility = View.GONE
         }
-        // The final native bar shows the same app/home background. Reject old geometry work,
-        // but retain the current color interpolation and contrast history across this handoff.
+        // 純正バーに戻っても背景は同じなので、古い座標だけを破棄し、色補間とコントラスト履歴は維持する。
         if (changed) motionChanged.accept(false)
     }
 
@@ -630,9 +635,19 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
         main.removeCallbacks(drain)
     }
 
-    private companion object {
-        const val WATCHDOG_MS = 220L
-        const val PREPARE_WINDOW_DELAY_MS = 700L
+    internal companion object {
+        private const val WATCHDOG_MS = 220L
+        private const val PREPARE_WINDOW_DELAY_MS = 700L
+
+        internal fun resolveLauncherUid(lookup: () -> Int): Int =
+            try {
+                lookup()
+            } catch (_: PackageManager.NameNotFoundException) {
+                Process.INVALID_UID
+            }
+
+        internal fun isAuthorizedCaller(callingUid: Int, launcherUid: Int): Boolean =
+            launcherUid >= 0 && callingUid == launcherUid
     }
 
     private inner class Overlay : View(context) {
@@ -687,8 +702,7 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
                     root.getHeight().toFloat(),
                     alpha,
                 )
-            // Draw the live source content directly. Parent visibility/alpha belongs to the fixed
-            // bar; glyph spans, icon tint, battery paint, and their ongoing fades remain live.
+            // 親の表示状態と透過度は固定バーに任せ、文字やアイコン、電池の色とフェードは直接描画する。
             for (leaf in leaves!!) {
                 if (!leaf!!.view!!.isAttachedToWindow()) continue
                 val child = canvas.save()

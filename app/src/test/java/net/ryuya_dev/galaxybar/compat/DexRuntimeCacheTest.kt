@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxybar.compat
 
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -104,6 +105,75 @@ class DexRuntimeCacheTest {
         assertEquals(0, bridgeOpens.get())
         assertEquals("CachedQueue", result[GalaxyBarDexResolvers.RULE_PRIVACY_SLIDE]?.bindings?.get("commandQueue"))
         assertNotNull(DexRuntimeCache.peek(apk, GalaxyBarDexResolvers.RULE_PRIVACY_SLIDE))
+    }
+
+    @Test
+    fun bridgeLinkageFailureReleasesClaimAndRetries() {
+        verifyNativeRecovery(failOpeningBridge = true)
+    }
+
+    @Test
+    fun taskLinkageFailureReleasesClaimAndRetries() {
+        verifyNativeRecovery(failOpeningBridge = false)
+    }
+
+    private fun verifyNativeRecovery(failOpeningBridge: Boolean) {
+        val apk = "SystemUI.apk"
+        val rule = GalaxyBarDexResolvers.RULE_PRIVACY_SLIDE
+        var attempts = 0
+        val finished = mutableListOf<Triple<String, String, String>>()
+        fun resolve() = DexRuntimeCache.resolveBatchWithAdapter<Unit>(
+            apk = apk,
+            tasks = mapOf(rule to { _: Unit ->
+                if (attempts == 1 && !failOpeningBridge) throw UnsatisfiedLinkError()
+                mapOf("commandQueue" to "Queue")
+            }),
+            begin = {
+                attempts++
+                GenerationStore.ExternalClaim(GenerationStore.Result("interrupted"), "token-$attempts")
+            },
+            finish = { name, token, result ->
+                finished.add(Triple(name, token, result.state))
+            },
+            withBridge = { block ->
+                if (attempts == 1 && failOpeningBridge) throw UnsatisfiedLinkError()
+                block(Unit)
+            },
+        ).getValue(rule)
+
+        assertEquals("native-unavailable", resolve().state)
+        assertEquals(listOf(Triple(rule, "token-1", "native-unavailable")), finished)
+        assertFalse(DexRuntimeCache.hasMemoryEntry(apk, rule))
+        assertEquals("ready", resolve().state)
+        assertEquals(2, attempts)
+        assertEquals(2, finished.size)
+        assertEquals(Triple(rule, "token-2", "ready"), finished.last())
+        assertEquals("Queue", DexRuntimeCache.peek(apk, rule)?.get("commandQueue"))
+    }
+
+    @Test
+    fun nativeFailureWithoutTokenIsNotCached() {
+        val apk = "SystemUI.apk"
+        val rule = GalaxyBarDexResolvers.RULE_PRIVACY_SLIDE
+        var completed = 0
+        var opened = 0
+        fun resolve(state: String) = DexRuntimeCache.resolveBatchWithAdapter<Unit>(
+            apk = apk,
+            tasks = mapOf(rule to { _: Unit -> emptyMap<String, String?>() }),
+            begin = { GenerationStore.ExternalClaim(GenerationStore.Result(state), null) },
+            finish = { _, _, _ ->
+                completed++
+                true
+            },
+            withBridge = { opened++ },
+        ).getValue(rule)
+
+        assertEquals("native-unavailable", resolve("native-unavailable").state)
+        assertFalse(DexRuntimeCache.hasMemoryEntry(apk, rule))
+        assertEquals("ready", resolve("ready").state)
+        assertTrue(DexRuntimeCache.hasMemoryEntry(apk, rule))
+        assertEquals(0, completed)
+        assertEquals(0, opened)
     }
 
     @Test

@@ -3,12 +3,13 @@ package net.ryuya_dev.galaxybar.hook
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import dev.ryuya.xposedkit.AutoDeoptSession
+import dev.ryuya.xposedkit.HookTransaction
+import dev.ryuya.xposedkit.HotReloadGate
 import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedModule
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
 import java.util.concurrent.atomic.AtomicLong
-import java.util.concurrent.locks.ReentrantReadWriteLock
 import net.ryuya_dev.galaxybar.BuildConfig
 import net.ryuya_dev.galaxybar.compat.compatibleName
 
@@ -28,23 +29,11 @@ object Hooks {
     private val deoptSessions = mutableMapOf<DeoptFeature, AutoDeoptSession>()
     private val recordingSession = ThreadLocal<AutoDeoptSession>()
     private val ids = AtomicLong()
-    private val calls = ReentrantReadWriteLock()
-    @Volatile private var retiresInPlace = false
-    @Volatile private var retired = false
+    private val hotReloadGate = HotReloadGate(onError = ::log)
 
-    fun enableRetirement() { retiresInPlace = true }
+    fun enableRetirement() = hotReloadGate.track()
 
-    fun stopDispatch(save: () -> Unit): Boolean {
-        val lock = calls.writeLock()
-        if (!lock.tryLock()) return false
-        try {
-            save()
-            retired = true
-            return true
-        } finally {
-            lock.unlock()
-        }
-    }
+    fun stopDispatch(save: () -> Unit): Boolean = hotReloadGate.tryRetire(save)
 
     @JvmStatic
     fun attach(api: XposedInterface) {
@@ -128,52 +117,53 @@ object Hooks {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .setId("galaxy-${ids.incrementAndGet()}")
                 .intercept { chain ->
-                    if (!retiresInPlace) callback.intercept(chain)
-                    else if (retired) chain.proceed()
-                    else {
-                        val lock = calls.readLock()
-                        lock.lock()
-                        try {
-                            if (retired) chain.proceed() else callback.intercept(chain)
-                        } finally {
-                            lock.unlock()
-                        }
-                    }
+                    hotReloadGate.invoke(chain) { callback.intercept(chain) }
                 }
         ).also {
             if (method is Method) recordingSession.get()?.record(method)
         }
+
+    /** 一括登録に失敗した場合は、今回の登録だけを逆順で解除する。 */
+    internal fun <T> withHookTransaction(install: (HookTransaction) -> T): T {
+        val tx = HookTransaction(onError = Hooks::log)
+        try {
+            val installed = install(tx)
+            tx.commit()
+            return installed
+        } catch (error: Throwable) {
+            tx.rollback()
+            throw error
+        }
+    }
 
     @JvmStatic
     fun hookAllMethods(
         type: Class<*>,
         name: String?,
         callback: HookCallback,
-    ): MutableSet<HookCallback.Unhook> {
+    ): MutableSet<HookCallback.Unhook> = withHookTransaction { tx ->
         val installed = linkedSetOf<HookCallback.Unhook>()
-        try {
-            for (method in type.declaredMethods) if (method.compatibleName() == name)
-                installed += hook(method, callback)
-            return installed
-        } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
-            throw error
+        for (method in type.declaredMethods) {
+            if (method.compatibleName() != name) continue
+            val unhook = hook(method, callback)
+            tx.addHook(unhook.handle)
+            installed += unhook
         }
+        installed
     }
 
     @JvmStatic
     fun hookAllConstructors(
         type: Class<*>,
         callback: HookCallback,
-    ): MutableSet<HookCallback.Unhook> {
+    ): MutableSet<HookCallback.Unhook> = withHookTransaction { tx ->
         val installed = linkedSetOf<HookCallback.Unhook>()
-        try {
-            for (constructor in type.declaredConstructors) installed += hook(constructor, callback)
-            return installed
-        } catch (error: Throwable) {
-            installed.forEach { it.unhook() }
-            throw error
+        for (constructor in type.declaredConstructors) {
+            val unhook = hook(constructor, callback)
+            tx.addHook(unhook.handle)
+            installed += unhook
         }
+        installed
     }
 
     @JvmStatic

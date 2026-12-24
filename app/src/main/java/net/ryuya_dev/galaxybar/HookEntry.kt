@@ -16,6 +16,8 @@ import android.view.View
 import android.view.View.OnAttachStateChangeListener
 import android.view.ViewTreeObserver.OnGlobalLayoutListener
 import android.widget.ImageView
+import dev.ryuya.xposedkit.PendingOldHooks
+import dev.ryuya.xposedkit.ProcessGuards
 import net.ryuya_dev.galaxybar.compat.DexRuntimeCache
 import net.ryuya_dev.galaxybar.compat.DexSymbols
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
@@ -43,7 +45,8 @@ class HookEntry : XposedModule() {
     }
 
     override fun onPackageReady(p: PackageReadyParam) {
-        if (p.isFirstPackage()) loadPackage(p.getPackageName(), p.getClassLoader())
+        if (!p.isFirstPackage()) return
+        loadPackage(p.getPackageName(), p.getClassLoader())
     }
 
     override fun onHotReloading(param: HotReloadingParam): Boolean {
@@ -94,26 +97,34 @@ class HookEntry : XposedModule() {
         state: Array<*>,
         reconnect: (ClassLoader) -> Unit,
     ) {
-        onModuleLoaded(param)
-        check(MainThreadReload.run(main) {
-            reconnectState = state
-            param.oldHookHandles.forEach { it.unhook() }
-            val restore = restore@{
-                if (reconnectState !== state) return@restore
-                runCatching {
-                    reconnect(context.classLoader)
-                    reconnectState = null
-                    Hooks.log("ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} " +
-                        "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
-                }.onFailure { error ->
-                    Hooks.log("Adaptive Bar hot reload failed in ${context.packageName}: $error")
+        pendingOldHooks.track(param.oldHookHandles)
+        try {
+            onModuleLoaded(param)
+            check(MainThreadReload.run(main) {
+                reconnectState = state
+                val restore: () -> Unit = restore@{
+                    // 古い通知で次の世代が預かったフックを解除しない。
+                    if (reconnectState !== state) return@restore
+                    pendingOldHooks.unhookAfter {
+                        try {
+                            reconnect(context.classLoader)
+                            reconnectState = null
+                            Hooks.log("ONEUI_MODS_HOT_RELOAD package=${BuildConfig.APPLICATION_ID} " +
+                                "version=${BuildConfig.VERSION_CODE} pid=${Process.myPid()}")
+                        } catch (error: Throwable) {
+                            Hooks.log("Adaptive Bar hot reload failed in ${context.packageName}: $error")
+                        }
+                    }
                 }
-                Unit
-            }
-            if (isLegacyPlatform()) restore()
-            else DexSymbols.whenPrepared(context, requireProof = true, action = restore)
-            true
-        }) { "Adaptive Bar host main thread was unavailable" }
+                if (isLegacyPlatform()) restore()
+                else DexSymbols.whenPrepared(context, requireProof = true, action = restore)
+                true
+            }) { "Adaptive Bar host main thread was unavailable" }
+        } catch (error: Throwable) {
+            // 再接続の予約自体に失敗した場合も旧世代を残さない。
+            pendingOldHooks.unhookAll()
+            throw error
+        }
     }
 
     private fun retireLauncher(param: HotReloadingParam): Boolean =
@@ -123,6 +134,9 @@ class HookEntry : XposedModule() {
             if (motion == null || context == null) {
                 val pending = reconnectState ?: return@run false
                 param.setSavedInstanceState(pending)
+                pendingOldHooks.unhookAll()
+                protection?.retire()
+                protection = null
                 Hooks.retireDeoptSessions()
                 DexSymbols.cancelPendingPreparation()
                 reconnectState = null
@@ -136,13 +150,15 @@ class HookEntry : XposedModule() {
                     val (wanted, endpoint) = motion.currentConfiguration()
                     param.setSavedInstanceState(arrayOf(context, loader, wanted, endpoint))
                 }) return@run false
+            pendingOldHooks.unhookAll()
+            // 終了処理で監視を解除するときに、旧世代の状態を再送しない。
+            protection?.retire()
             Hooks.retireDeoptSessions()
             motion.close()
             launcherMotion = null
             launcherHost = null
             launcherLoader = null
             DexSymbols.cancelPendingPreparation()
-            protection?.retire()
             protection = null
             true
         }
@@ -165,7 +181,15 @@ class HookEntry : XposedModule() {
 
     private fun loadPackage(packageName: String, classLoader: ClassLoader?) {
         val launcher: Boolean = packageName == LAUNCHER
-        if ((!launcher && packageName != "com.android.systemui") || processName != packageName) {
+        if (
+            (!launcher && packageName != SYSTEM_UI) ||
+                !ProcessGuards.isEligibleAppProcess(
+                    packageName = packageName,
+                    processName = processName,
+                    isFirstPackage = true,
+                    requireMainProcess = true,
+                )
+        ) {
             // 対象外の補助プロセス（:screenshot等）は即座にデタッチし、ホットリロード拒否によるDEXリークを防ぐ。
             detach()
             return
@@ -203,6 +227,7 @@ class HookEntry : XposedModule() {
         private const val SYSTEM_UI = "com.android.systemui"
         private val main = Handler(Looper.getMainLooper())
         private val clockWatches = WeakHashMap<View, ClockWatch>()
+        private val pendingOldHooks = PendingOldHooks(onError = Hooks::log)
         @Volatile private var reconnectState: Array<*>? = null
         private var systemHost: Context? = null
         private var engine: Engine? = null
@@ -313,6 +338,8 @@ class HookEntry : XposedModule() {
         }
 
         private fun removeSystemUiHooks() {
+            pendingOldHooks.unhookAll()
+            protection?.retire()
             Hooks.retireDeoptSessions()
             main.removeCallbacksAndMessages(null)
             for ((view, watch) in clockWatches.entries.toList()) watch.detach(view)
@@ -327,7 +354,6 @@ class HookEntry : XposedModule() {
             BatteryIconOnly.reset()
             NativeBatteryView.resetObservation()
             DexSymbols.cancelPendingPreparation()
-            protection?.retire()
             protection = null
             systemHost = null
             systemLoader = null
@@ -335,6 +361,7 @@ class HookEntry : XposedModule() {
 
         @JvmStatic
         fun stopHooks(error: Throwable?) {
+            pendingOldHooks.unhookAll()
             Hooks.retireDeoptSessions()
             if (HookEntry.engine != null) {
                 try {
