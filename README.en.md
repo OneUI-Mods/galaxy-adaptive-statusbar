@@ -10,7 +10,7 @@ The redesigned settings screens keep all existing features and use a consistent 
 
 ## Requirements
 
-**v0.7.58 (versionCode 105)** requires Android 15 (minSdk 35) or later and targets Android 17 (targetSdk 37). You need a rooted 64-bit Galaxy device (`arm64-v8a`) and a version of Vector that supports libxposed API 102.
+**v0.7.59 (versionCode 106)** requires Android 15 (minSdk 35) or later and targets Android 17 (targetSdk 37). You need a rooted 64-bit Galaxy device (`arm64-v8a`) and a version of Vector that supports libxposed API 102.
 
 | System | Available features |
 | --- | --- |

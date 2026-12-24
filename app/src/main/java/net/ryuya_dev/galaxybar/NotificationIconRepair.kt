@@ -18,6 +18,7 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.inspector.WindowInspector
 import android.widget.ImageView
+import dev.ryuya.xposedkit.snapshotKeys
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.hook.HookCallback
@@ -198,7 +199,7 @@ internal object NotificationIconRepair {
     }
 
     private fun refreshRepaired(fields: Contract) {
-        val views = synchronized(repaired) { repaired.keys.toList() }
+        val views = synchronized(repaired) { repaired.snapshotKeys() }
         for (view in views) {
             if (view.drawable is ReplacementDrawable) runCatching { fields.refresh.invoke(view, false) }
         }

@@ -10,6 +10,8 @@ import android.os.Build
 import android.os.Looper
 import android.view.View
 import android.view.ViewGroup
+import dev.ryuya.xposedkit.snapshotKeys
+import dev.ryuya.xposedkit.snapshotPairs
 import net.ryuya_dev.galaxybar.BatteryIconOnlyPolicy.Surface
 import net.ryuya_dev.galaxybar.BatteryIconOnlyPolicy.ViewNode
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
@@ -300,14 +302,14 @@ internal object BatteryIconOnly {
                 Reflect.callStaticMethod(companion, "sendApplyNotifications")
             }.onFailure(Hooks::log)
             notifyBackground?.let { notify ->
-                for (receiver in synchronized(controllers) { controllers.keys.toList() }) {
+                for (receiver in synchronized(controllers) { controllers.snapshotKeys() }) {
                     runCatching {
                         val show = (statusBarActive && quickPanelActive) || showBackground.invoke(receiver) as Boolean
                         notify.invoke(null, receiver, show)
                     }.onFailure(Hooks::log)
                 }
             }
-            for (owner in synchronized(observedOwners) { observedOwners.keys.toList() }) {
+            for (owner in synchronized(observedOwners) { observedOwners.snapshotKeys() }) {
                 if (owner.isAttachedToWindow && owner.handler?.looper == Looper.getMainLooper()) {
                     runCatching { invalidate(owner) }.onFailure(Hooks::log)
                 }
@@ -506,8 +508,8 @@ internal object BatteryIconOnly {
         }
 
         fun refresh() {
-            for (drawable in alphas.keys.toList()) runCatching { restoreAlpha(drawable) }.onFailure(Hooks::log)
-            for ((drawable, off) in backgrounds.toMap()) {
+            for (drawable in alphas.snapshotKeys()) runCatching { restoreAlpha(drawable) }.onFailure(Hooks::log)
+            for ((drawable, off) in backgrounds.snapshotPairs()) {
                 runCatching {
                     val surface = surface(drawable)
                     if (surface != Surface.EXCLUDED) refreshDrawable(drawable, !isEnabledFor(surface) && off)

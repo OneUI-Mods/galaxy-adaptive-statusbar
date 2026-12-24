@@ -13,8 +13,8 @@ android {
         applicationId 'net.ryuya_dev.galaxybar'
         minSdk 35
         targetSdk 37
-        versionCode 105
-        versionName '0.7.58'
+        versionCode 106
+        versionName '0.7.59'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk {
             // Galaxy 実機は 64bit arm64-v8a 専用のため不要 ABI（libdexkit 等）を除外して APK を軽量化
@@ -80,7 +80,7 @@ android {
 }
 
 dependencies {
-    implementation 'dev.ryuya.xposedkit:xposed-runtime-kit:0.2.0'
+    implementation 'dev.ryuya.xposedkit:xposed-runtime-kit:0.2.1'
     implementation("org.luckypray:dexkit:2.3.0")
     implementation 'io.github.libxposed:service:102.0.0'
 

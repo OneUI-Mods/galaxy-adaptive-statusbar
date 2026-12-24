@@ -24,6 +24,7 @@ import android.os.RemoteException
 import android.os.SystemClock
 import android.os.Trace
 import android.os.UserManager
+import dev.ryuya.xposedkit.snapshotValues
 import net.ryuya_dev.galaxybar.compat.compatibleName
 import net.ryuya_dev.galaxybar.hook.DeoptFeature
 import net.ryuya_dev.galaxybar.hook.HookCallback
@@ -208,7 +209,7 @@ class LauncherMotion(
 
     fun readyForHotReload(): Boolean =
         registered && appliedRevision == revision && !failed &&
-            sessions.values.none { it?.ended == false } && !overview.ownsCard()
+            sessions.snapshotValues().none { it?.ended == false } && !overview.ownsCard()
 
     fun currentConfiguration(): Pair<Boolean, IBinder?> = Pair(wanted, endpoint)
 
@@ -623,7 +624,7 @@ class LauncherMotion(
             return
         }
         if (!available) {
-            for (active in sessions.values) {
+            for (active in sessions.snapshotValues()) {
                 if (active?.interactive == true) end(active)
             }
             return
@@ -664,7 +665,7 @@ class LauncherMotion(
             heartbeatDue = 0L
             main.removeCallbacks(heartbeat)
         }
-        for (session in sessions.values) if (session != null) end(session)
+        for (session in sessions.snapshotValues()) if (session != null) end(session)
         sessions.clear()
         foreground = null
         for (hook in hooks) {

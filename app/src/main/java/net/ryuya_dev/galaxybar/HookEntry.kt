@@ -18,6 +18,7 @@ import android.view.ViewTreeObserver.OnGlobalLayoutListener
 import android.widget.ImageView
 import dev.ryuya.xposedkit.PendingOldHooks
 import dev.ryuya.xposedkit.ProcessGuards
+import dev.ryuya.xposedkit.snapshotPairs
 import net.ryuya_dev.galaxybar.compat.DexRuntimeCache
 import net.ryuya_dev.galaxybar.compat.DexSymbols
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
@@ -342,7 +343,7 @@ class HookEntry : XposedModule() {
             protection?.retire()
             Hooks.retireDeoptSessions()
             main.removeCallbacksAndMessages(null)
-            for ((view, watch) in clockWatches.entries.toList()) watch.detach(view)
+            for ((view, watch) in clockWatches.snapshotPairs()) watch.detach(view)
             clockWatches.clear()
             runCatching { legacyNotificationIcons?.close() }.onFailure(Hooks::log)
             legacyNotificationIcons = null

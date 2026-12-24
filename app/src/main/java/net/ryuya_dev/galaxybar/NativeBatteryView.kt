@@ -12,6 +12,8 @@ import android.graphics.RenderNode
 import android.os.Build
 import android.view.View
 import android.view.ViewGroup
+import dev.ryuya.xposedkit.snapshotKeys
+import dev.ryuya.xposedkit.snapshotPairs
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
@@ -50,7 +52,7 @@ object NativeBatteryView {
 
     /** 幅変更前の座標を次の描画まで再利用しない。 */
     internal fun invalidateGeometry() {
-        for ((view, entry) in entries) {
+        for ((view, entry) in entries.snapshotPairs()) {
             restore(view)
             entry?.snapshot = null
             entry?.owner?.get()?.invalidate()
@@ -165,7 +167,7 @@ object NativeBatteryView {
         NativeBatteryView.drawing.remove()
         NativeBatteryView.observation = "waiting for native draw"
         NativeBatteryView.effectState = "native"
-        for (view in NativeBatteryView.entries.keys.toList()) NativeBatteryView.restore(view)
+        for (view in NativeBatteryView.entries.snapshotKeys()) NativeBatteryView.restore(view)
         NativeBatteryView.entries.clear()
     }
 
@@ -347,7 +349,7 @@ object NativeBatteryView {
     private fun disableEffect(reason: String) {
         NativeBatteryView.failed = true
         NativeBatteryView.observation = reason
-        for (view in NativeBatteryView.entries.keys) NativeBatteryView.restore(view)
+        for (view in NativeBatteryView.entries.snapshotKeys()) NativeBatteryView.restore(view)
     }
 
     @JvmStatic

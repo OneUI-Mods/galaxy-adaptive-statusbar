@@ -12,6 +12,7 @@ import android.view.View
 import android.view.View.OnAttachStateChangeListener
 import android.view.ViewGroup
 import android.view.ViewTreeObserver.OnPreDrawListener
+import dev.ryuya.xposedkit.snapshotElements
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
@@ -421,7 +422,7 @@ internal object ChargingMotion {
 
         fun start() {
             initialIconsRight = screenBounds(icons).right
-            for (speed in observedSpeeds) addSpeed(speed)
+            for (speed in observedSpeeds.snapshotElements()) addSpeed(speed)
             for (speed in NetworkSpeedTintAdapter.nativeContainers()) collectCompanions(speed)
             collectCompanions(icons.rootView)
             if (root.get() !== icons.rootView) collectCompanions(root.get())
@@ -459,7 +460,7 @@ internal object ChargingMotion {
                     )
                 // The native speed view may become visible after the animator was prepared.
                 if (companions.isEmpty()) {
-                    for (speed in observedSpeeds) addSpeed(speed)
+                    for (speed in observedSpeeds.snapshotElements()) addSpeed(speed)
                     for (speed in NetworkSpeedTintAdapter.nativeContainers()) collectCompanions(
                         speed
                     )

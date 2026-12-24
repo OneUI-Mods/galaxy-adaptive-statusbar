@@ -7,6 +7,7 @@ import android.os.Build
 import android.os.Looper
 import android.view.View
 import android.widget.TextView
+import dev.ryuya.xposedkit.snapshotKeys
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.compat.compatibleName
@@ -33,7 +34,7 @@ object NetworkSpeedTintAdapter {
     private var spacingDp: Int = 0
 
     internal fun nativeContainers(): List<View> =
-        applied.keys
+        applied.snapshotKeys()
             .mapNotNull { text -> text?.parent as? View }
             .filter { it.javaClass.compatibleName() == OWNER }
 
@@ -42,9 +43,9 @@ object NetworkSpeedTintAdapter {
         val next = NetworkSpeedSpacing.clamp(value)
         if (next == NetworkSpeedTintAdapter.spacingDp) return
         NetworkSpeedTintAdapter.spacingDp = next
-        for (view in NetworkSpeedTintAdapter.applied.keys) NetworkSpeedTintAdapter.applySpacing(
-            view!!
-        )
+        for (view in NetworkSpeedTintAdapter.applied.snapshotKeys()) {
+            if (view != null) NetworkSpeedTintAdapter.applySpacing(view)
+        }
     }
 
     @JvmStatic
@@ -207,12 +208,13 @@ object NetworkSpeedTintAdapter {
 
     @JvmStatic
     fun reset() {
-        for (view in NetworkSpeedTintAdapter.applied.keys) {
+        for (view in NetworkSpeedTintAdapter.applied.snapshotKeys()) {
+            if (view == null) continue
             val baseline = NetworkSpeedTintAdapter.standard.get(view)
-            if (baseline != null) view!!.setTextColor(baseline)
+            if (baseline != null) view.setTextColor(baseline)
             val nativeValue = NetworkSpeedTintAdapter.standardSpacing.get(view)
             if (nativeValue != null)
-                view!!.setLineSpacing(nativeValue.extra, nativeValue.multiplier)
+                view.setLineSpacing(nativeValue.extra, nativeValue.multiplier)
         }
         NetworkSpeedTintAdapter.standardSpacing.clear()
         NetworkSpeedTintAdapter.applied.clear()

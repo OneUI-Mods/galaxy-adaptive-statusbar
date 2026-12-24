@@ -2,6 +2,7 @@ package net.ryuya_dev.galaxybar
 
 import android.view.View
 import android.widget.ImageView
+import dev.ryuya.xposedkit.snapshotKeys
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.hook.HookCallback
@@ -82,7 +83,7 @@ internal object NotificationIconTintAdapter {
     }
 
     fun reset() {
-        colors.keys.toList().forEach(::restore)
+        colors.snapshotKeys().forEach(::restore)
         type = null
     }
 }
