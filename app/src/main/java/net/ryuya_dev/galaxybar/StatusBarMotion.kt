@@ -51,7 +51,12 @@ import kotlin.math.log
 import kotlin.math.round
 
 /** SystemUI が実際のバーと、操作を受け付けない遷移描画用のバーを管理する。 */
-class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean?>) {
+class StatusBarMotion(
+    root: View,
+    main: Handler,
+    motionChanged: Consumer<Boolean?>,
+    private val worker: Executor,
+) {
     private val root: View
     private val main: Handler
     private val motionChanged: Consumer<Boolean?>
@@ -125,21 +130,26 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
     @Volatile private var colorSpans: Int = 0
     @Volatile private var textPalette: Int = 0
     private var reason: String = "waiting for One UI Home"
-    private val endpoint: IBinder =
-        object : Binder() {
-            override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
-                if (code != IBinder.FIRST_CALL_TRANSACTION) return false
-                if (!isAuthorizedCaller(Binder.getCallingUid(), launcherUid))
+    private val endpoint = MotionBinder(this)
+
+    private class MotionBinder(owner: StatusBarMotion) : Binder() {
+        private val connection = MotionConnection(owner)
+
+        fun disconnect(unregister: () -> Unit) = connection.disconnect(unregister)
+
+        override fun onTransact(code: Int, data: Parcel, reply: Parcel?, flags: Int): Boolean {
+            if (code != IBinder.FIRST_CALL_TRANSACTION) return false
+            return connection.deliver { motion ->
+                if (!isAuthorizedCaller(Binder.getCallingUid(), motion.launcherUid))
                     throw SecurityException("One UI Home required")
-                val frame = MotionFrame.read(data!!)
-                pending.accumulateAndGet(
-                    frame,
+                motion.pending.accumulateAndGet(
+                    MotionFrame.read(data),
                     BinaryOperator { a: MotionFrame?, b: MotionFrame -> MotionTrack.newer(a, b) },
                 )
-                postDrain()
-                return true
+                motion.postDrain()
             }
         }
+    }
 
     init {
         this.root = root
@@ -629,7 +639,18 @@ class StatusBarMotion(root: View, main: Handler, motionChanged: Consumer<Boolean
     }
 
     fun close() {
+        if (closed) return
         closed = true
+        endpoint.disconnect {
+            // 最後の送信より後に同じワーカーで解除し、別世代の登録は消さない。
+            val resolver = context.contentResolver
+            val registration = registration()
+            worker.execute {
+                runCatching {
+                    resolver.call(ConfigProvider.URI!!, "unregister_motion_endpoint", null, registration)
+                }.onFailure(Hooks::log)
+            }
+        }
         stopObservingKeyguard()
         cancel("closed")
         main.removeCallbacks(drain)

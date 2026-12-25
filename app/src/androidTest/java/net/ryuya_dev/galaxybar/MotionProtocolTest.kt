@@ -25,6 +25,10 @@ open class MotionProtocolTest {
         attempt.putBinder("motion_endpoint", Binder())
         assertThrows(
             SecurityException::class.java,
+            { resolver.call(ConfigProvider.URI!!, "unregister_motion_endpoint", null, attempt) },
+        )
+        assertThrows(
+            SecurityException::class.java,
             { resolver.call(ConfigProvider.URI!!, "status", "forged", attempt) },
         )
         assertThrows(

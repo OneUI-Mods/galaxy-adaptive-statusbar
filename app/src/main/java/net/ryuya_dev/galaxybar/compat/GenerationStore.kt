@@ -87,6 +87,23 @@ class GenerationStore(
             result
         }
 
+    /** 探索ワーカー専用。中断回数とは別に、同じ世代内でネイティブ読込の再試行を制限する。 */
+    internal fun discover(
+        generation: String,
+        waitForRetry: (Long) -> Unit = Thread::sleep,
+        explore: () -> Map<String, String?>,
+    ): Result {
+        var result = readOrExplore(generation, explore)
+        for (delay in NATIVE_RETRY_DELAYS_MS) {
+            if (result.state != "native-unavailable") return result
+            // ロック解放後に待機し、他プロセスで完了した探索も次回取得できるようにする。
+            waitForRetry(delay)
+            result = readOrExplore(generation, explore)
+        }
+        return if (result.state == "native-unavailable") Result("failed", mapOf("reason" to result.state))
+        else result
+    }
+
     data class ExternalClaim(val result: Result, val token: String?)
 
     /** ホストプロセスが探索する場合も、ファイルはモジュール側で管理する。 */
@@ -175,6 +192,7 @@ class GenerationStore(
     }
 
     companion object {
+        private val NATIVE_RETRY_DELAYS_MS = longArrayOf(250L, 500L, 1_000L)
         private val locks = java.util.concurrent.ConcurrentHashMap<String, Any>()
         const val MAX_BYTES = 16 * 1024 * 1024
         const val MAX_INTERRUPTED_ATTEMPTS = 3

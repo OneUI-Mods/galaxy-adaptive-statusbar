@@ -12,6 +12,7 @@ open class HookCallbackTest {
     private class Call : Chain {
         @JvmField var args: Array<Any?> = arrayOf<Any?>(3)
         @JvmField var calls: Int = 0
+        var argumentReads = 0
         @JvmField var error: Throwable? = null
 
         override fun getExecutable(): Executable {
@@ -29,6 +30,7 @@ open class HookCallbackTest {
         }
 
         override fun getArgs(): MutableList<Any?> {
+            argumentReads++
             return Arrays.asList<Any?>(*args)
         }
 
@@ -172,6 +174,20 @@ open class HookCallbackTest {
                 }
                 .intercept(call)
         assertEquals(4, result)
+        assertEquals(1, call.calls)
+    }
+
+    @Test
+    fun unrelatedDrawSkipsParameterAndArgumentCopies() {
+        val call = Call()
+        val original = call.args
+        val callback = object : HookCallback() {
+            override fun shouldIntercept(receiver: Any?) = false
+            override fun beforeHookedMethod(param: MethodHookParam) = fail()
+        }
+        assertEquals(4, callback.intercept(call))
+        assertSame(original, call.args)
+        assertEquals(0, call.argumentReads)
         assertEquals(1, call.calls)
     }
 

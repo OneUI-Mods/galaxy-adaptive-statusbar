@@ -50,7 +50,6 @@ class LauncherMotion(
     context: Context,
     loader: ClassLoader,
     protection: CrashGuard,
-    initialConfiguration: Pair<Boolean, IBinder?>? = null,
 ) {
     private val context: Context
     private val loader: ClassLoader
@@ -72,10 +71,10 @@ class LauncherMotion(
     @Volatile private var endpoint: IBinder? = null
     private var enabled: Boolean = false
     private var failed: Boolean = false
-    private var revision: Int = 0
+    @Volatile private var revision: Int = 0
     private var appliedRevision: Int = -1
     private var registered = false
-    private var retired = false
+    @Volatile private var retired = false
     private var wanted = false
 
     private val unlockReceiver = object : BroadcastReceiver() {
@@ -110,7 +109,11 @@ class LauncherMotion(
     private val observer: ContentObserver =
         object : ContentObserver(main) {
             override fun onChange(selfChange: Boolean, uri: Uri?) {
-                val key: String? = if (uri == null) null else uri.getLastPathSegment()
+                if (retired) return
+                val key = uri?.lastPathSegment
+                if (uri != null && uri != ConfigProvider.URI &&
+                    key != "enabled" && key != "motion" && key != "motion_endpoint"
+                ) return
                 if (
                     uri == null || uri == ConfigProvider.URI || "enabled" == key || "motion" == key
                 ) {
@@ -172,14 +175,14 @@ class LauncherMotion(
                 Consumer { error: Throwable? -> this.fail(error) },
             )
         try {
-            registerMotion(initialConfiguration)
+            registerMotion()
         } catch (error: Throwable) {
             close()
             throw error
         }
     }
 
-    private fun registerMotion(initialConfiguration: Pair<Boolean, IBinder?>?) {
+    private fun registerMotion() {
         if (
             !HookCompatibility.matchesLauncherVersion(
                 Build.VERSION.SDK_INT,
@@ -196,12 +199,8 @@ class LauncherMotion(
         registered = true
         context.registerReceiver(unlockReceiver, IntentFilter(Intent.ACTION_USER_UNLOCKED),
             Context.RECEIVER_NOT_EXPORTED)
-        if (initialConfiguration == null) {
-            refresh()
-        } else {
-            applyConfiguration(initialConfiguration.first, initialConfiguration.second)
-            appliedRevision = revision
-        }
+        // 監視の空白期間に設定と送信先の両方が変わるため、退避値は適用しない。
+        refresh()
     }
 
     internal val awaitingInitialConfiguration: Boolean
@@ -242,48 +241,39 @@ class LauncherMotion(
 
     private fun refresh() {
         if (retired) return
-        if (
-            (context.getSystemService<UserManager?>(UserManager::class.java)?.isUserUnlocked() !=
-                true)
-        )
-            return
-        val request: Int = ++revision
-        io!!.execute(
-            Runnable {
-                try {
-                    val config =
-                        context
-                            .getContentResolver()
-                            .call(ConfigProvider.URI!!, "config", null, null)
-                    val result =
-                        context
-                            .getContentResolver()
-                            .call(ConfigProvider.URI!!, "motion_endpoint", null, null)
-                    val binder: IBinder? =
-                        if (result == null) null else result.getBinder("motion_endpoint")
-                    main.post(
-                        Runnable {
-                            if (retired || request != revision) return@Runnable
-                            val requested = config?.getBoolean("enabled") == true &&
-                                config.getBoolean("motion", true)
-                            try {
-                                applyConfiguration(requested, binder)
-                                appliedRevision = request
-                                protection.markStartupHealthy()
-                            } catch (error: Throwable) {
-                                fail(error)
-                            }
-                        },
-                    )
-                } catch (error: Throwable) {
-                    main.post(
-                        Runnable {
-                            if (!retired && request == revision) disable()
-                        },
-                    )
+        val request = ++revision
+        io!!.execute {
+            if (retired || request != revision) return@execute
+            try {
+                if (context.getSystemService(UserManager::class.java)?.isUserUnlocked != true) return@execute
+                if (retired || request != revision) return@execute
+                val result = checkNotNull(context.contentResolver.call(
+                    ConfigProvider.URI!!, "motion_endpoint", null, null,
+                ))
+                check(result.containsKey("enabled") && result.containsKey("motion"))
+                val requested = result.getBoolean("enabled") && result.getBoolean("motion")
+                val binder = result.getBinder("motion_endpoint")
+                main.post {
+                    if (retired || request != revision) return@post
+                    try {
+                        applyConfiguration(requested, binder)
+                        appliedRevision = request
+                        protection.markStartupHealthy()
+                    } catch (error: Throwable) {
+                        fail(error)
+                    }
                 }
-            },
-        )
+            } catch (error: Throwable) {
+                main.post {
+                    if (!retired && request == revision) {
+                        disable()
+                        endpoint = null
+                        // 更新直後の一時的な切断中も、次の変更通知を待たずに再接続する。
+                        main.postDelayed({ if (!retired && request == revision) refresh() }, 2_000L)
+                    }
+                }
+            }
+        }
     }
 
     private fun install() {

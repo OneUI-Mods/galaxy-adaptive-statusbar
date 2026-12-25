@@ -1,72 +1,60 @@
 #!/usr/bin/env python3
-"""Generate bundled notices from Gradle's resolved runtime dependencies and local artifacts."""
+"""解決済みの配布依存と確認済みの台帳から、同梱する帰属表示を生成する。"""
+import argparse
+import json
 from pathlib import Path
-from zipfile import ZipFile, BadZipFile
-import io
-import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent.parent
-CACHE = Path.home() / ".gradle/caches/modules-2/files-2.1"
-rows = (ROOT / "app/build/runtime-dependencies.txt").read_text().splitlines()
-license_text = (ROOT / "app/src/main/assets/legal/APACHE-2.0.txt").read_text()
-parts = [
-    "Galaxy Adaptive Bar — Open-source notices",
-    "Runtime components are used under the Apache License, Version 2.0.\n"
-    "Copyright belongs to their respective authors, including Google / The Android Open Source Project, "
-    "JetBrains, and the Guava authors. Exact resolved components follow.\n",
-    "\n".join(rows),
-    "\nThe Xposed API is a compile-only dependency and is not included in the APK.\n"
-    "API origin: https://api.xposed.info/de/robv/android/xposed/api/82/api-82.jar\n",
-    license_text,
-    "\nXposed API source notice (compile-only):\n"
-    + (ROOT / "app/libs/XPOSED-NOTICE.txt").read_text(),
-]
-seen = set()
+ASSETS = ROOT / "app/src/main/assets"
+LEGAL = ASSETS / "legal"
+OUTPUT = LEGAL / "THIRD-PARTY-NOTICES.txt"
 
 
-def notices(zip_file, origin):
-    for name in zip_file.namelist():
-        base = name.rsplit("/", 1)[-1].lower()
-        if (
-            "license" in base or "notice" in base or "copyright" in base
-        ) and name.startswith("META-INF/"):
-            try:
-                text = zip_file.read(name).decode("utf-8").strip()
-            except (UnicodeError, KeyError):
-                continue
-            if text and text not in seen:
-                seen.add(text)
-                parts.append("\n" + origin + " / " + name + "\n" + text)
+def render(rows):
+    items = json.loads((LEGAL / "libraries.json").read_text())
+    components = {
+        item["id"] + ":" + item["version"]: item for item in items if ":" in item["id"]
+    }
+    if set(rows) != components.keys():
+        raise SystemExit("配布依存と libraries.json が一致しません。")
+    lines = [
+        "Galaxy Adaptive Bar — Open-source notices",
+        "",
+        "Runtime components and their bundled license files",
+        "Copyright belongs to the respective authors, including Google / The Android Open",
+        "Source Project, JetBrains, the Guava authors and other contributors.",
+        "",
+    ]
+    for coordinate in sorted(components):
+        item = components[coordinate]
+        lines.append(coordinate)
+        license_name = item["license"].replace("Apache License 2.0", "Apache-2.0")
+        lines.append(f'  {license_name}  ·  {item["asset"]}')
+        notice = item.get("notice", "")
+        if notice.startswith("legal/"):
+            notice = (ASSETS / notice).read_text()
+        # 共通の帰属文と座標は上記にまとめ、固有の著作者表示と配布元だけを追記する。
+        for line in notice.splitlines():
+            if line and line != coordinate and not line.startswith("Copyright belongs to the respective authors"):
+                lines.append("  " + line)
+    for item in items:
+        if item.get("reference"):
+            lines.extend(["", (ASSETS / item["notice"]).read_text().strip()])
+    return "\n".join(lines) + "\n"
 
 
-for coordinate in rows:
-    group, module, version = coordinate.split(":")
-    if not group.startswith(("androidx.", "com.google.", "org.jetbrains")):
-        raise SystemExit("Review license for new dependency: " + coordinate)
-    folder = CACHE / group / module / version
-    for pom in folder.glob("*/*.pom"):
-        doc = ET.parse(pom)
-        ns = {"m": "http://maven.apache.org/POM/4.0.0"}
-        for license in doc.findall("./m:licenses/m:license", ns):
-            name = license.findtext("m:name", "", ns)
-            url = license.findtext("m:url", "", ns)
-            if "apache" not in (name + url).lower():
-                raise SystemExit("Review license for " + coordinate + ": " + name)
-    for file in folder.glob("*/*"):
-        if file.suffix not in (".aar", ".jar") or file.name.endswith("-sources.jar"):
-            continue
-        try:
-            with ZipFile(file) as archive:
-                notices(archive, coordinate)
-                if "classes.jar" in archive.namelist():
-                    with ZipFile(io.BytesIO(archive.read("classes.jar"))) as nested:
-                        notices(nested, coordinate)
-        except BadZipFile:
-            continue
-output = ROOT / "app/src/main/assets/legal/THIRD-PARTY-NOTICES.txt"
-output.write_text(
-    "\n".join(line.rstrip() for line in "\n\n".join(parts).splitlines()).rstrip() + "\n"
-)
-print(
-    f"Wrote notices for {len(rows)} runtime components; {len(seen)} distinct embedded notices."
-)
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--check", action="store_true", help="書き換えずに差分を検出する")
+    args = parser.parse_args()
+    rows = (ROOT / "app/build/runtime-dependencies.txt").read_text().splitlines()
+    notices = render(rows)
+    if args.check:
+        if notices != OUTPUT.read_text():
+            raise SystemExit("THIRD-PARTY-NOTICES.txt を再生成してください。")
+    else:
+        OUTPUT.write_text(notices)
+
+
+if __name__ == "__main__":
+    main()

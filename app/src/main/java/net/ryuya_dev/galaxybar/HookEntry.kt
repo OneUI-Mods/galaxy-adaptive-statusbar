@@ -7,7 +7,6 @@ import android.graphics.ColorFilter
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.os.Handler
-import android.os.IBinder
 import android.os.Looper
 import android.os.Process
 import java.lang.ref.WeakReference
@@ -57,7 +56,8 @@ class HookEntry : XposedModule() {
             val context = systemHost
             val loader = systemLoader
             if (context == null || loader == null) {
-                val fallback = reconnectState ?: return@handOff false
+                val fallback = reconnectState ?: failedReloadState ?: return@handOff false
+                failedReloadState = null
                 param.setSavedInstanceState(fallback)
                 removeSystemUiHooks()
                 reconnectState = null
@@ -82,9 +82,9 @@ class HookEntry : XposedModule() {
         check(param.processName == SYSTEM_UI)
         val state = requireNotNull(param.savedInstanceState as? Array<*>)
         val context = requireNotNull(state.getOrNull(0) as? Context)
-        val root = (state.getOrNull(2) as? WeakReference<*>)?.get() as? View
         check(context.packageName == SYSTEM_UI)
         reconnectAfterDiscovery(param, context, state) { loader ->
+            val root = (state.getOrNull(2) as? WeakReference<*>)?.get() as? View
             check(canInstallSystemUi(loader)) { "SystemUI binding proof is unavailable" }
             check(installSystemUi(context, loader, root?.takeIf(View::isAttachedToWindow))) {
                 "Adaptive Bar startup protection is active"
@@ -118,7 +118,22 @@ class HookEntry : XposedModule() {
                     }
                 }
                 if (isLegacyPlatform()) restore()
-                else DexSymbols.whenPrepared(context, requireProof = true, action = restore)
+                else DexSymbols.whenPrepared(
+                    context,
+                    requireProof = true,
+                    onFailure = { reason ->
+                        if (reconnectState === state) {
+                            reconnectState = null
+                            // 待機や旧 Binder を残さず、次の更新に必要なホスト情報だけを引き継ぐ。
+                            failedReloadState = if (context.packageName == LAUNCHER)
+                                arrayOf(context, context.classLoader, false, null)
+                            else arrayOf(context, context.classLoader, state.getOrNull(2) as? WeakReference<*>)
+                            pendingOldHooks.unhookAll()
+                            Hooks.log("Adaptive Bar hot reload failed in ${context.packageName}: $reason")
+                        }
+                    },
+                    action = restore,
+                )
                 true
             }) { "Adaptive Bar host main thread was unavailable" }
         } catch (error: Throwable) {
@@ -133,7 +148,8 @@ class HookEntry : XposedModule() {
             val motion = launcherMotion
             val context = launcherHost
             if (motion == null || context == null) {
-                val pending = reconnectState ?: return@run false
+                val pending = reconnectState ?: failedReloadState ?: return@run false
+                failedReloadState = null
                 param.setSavedInstanceState(pending)
                 pendingOldHooks.unhookAll()
                 protection?.retire()
@@ -167,14 +183,12 @@ class HookEntry : XposedModule() {
     private fun reloadLauncher(param: HotReloadedParam) {
         val state = requireNotNull(param.savedInstanceState as? Array<*>)
         val context = requireNotNull(state.getOrNull(0) as? Context)
-        val wanted = requireNotNull(state.getOrNull(2) as? Boolean)
-        val endpoint = state.getOrNull(3) as? IBinder
         check(context.packageName == LAUNCHER)
         reconnectAfterDiscovery(param, context, state) { loader ->
             check(HookCompatibility.isCurrentSupported() || DexSymbols.provenTarget(loader)) {
                 "Launcher binding proof is unavailable"
             }
-            check(installLauncher(context, loader, Pair(wanted, endpoint))) {
+            check(installLauncher(context, loader)) {
                 "Launcher startup protection is active"
             }
         }
@@ -230,6 +244,7 @@ class HookEntry : XposedModule() {
         private val clockWatches = WeakHashMap<View, ClockWatch>()
         private val pendingOldHooks = PendingOldHooks(onError = Hooks::log)
         @Volatile private var reconnectState: Array<*>? = null
+        private var failedReloadState: Array<*>? = null
         private var systemHost: Context? = null
         private var engine: Engine? = null
         private var legacyNotificationIcons: LegacyNotificationIcons? = null
@@ -252,7 +267,9 @@ class HookEntry : XposedModule() {
                     return@run
                 }
                 val reviewed = HookCompatibility.isCurrentSupported()
-                DexSymbols.whenPrepared(context, requireProof = !reviewed) {
+                DexSymbols.whenPrepared(context, requireProof = !reviewed, onFailure = { reason ->
+                    Hooks.log("GalaxyBar: discovery failed in ${context.packageName}: $reason")
+                }) {
                     val supported = if (context.packageName == LAUNCHER) {
                         reviewed || DexSymbols.provenTarget(loader)
                     } else {
@@ -301,14 +318,13 @@ class HookEntry : XposedModule() {
         private fun installLauncher(
             context: Context,
             loader: ClassLoader,
-            configuration: Pair<Boolean, IBinder?>? = null,
         ): Boolean {
             val guard = CrashGuard.open(context, false)
             protection = guard
             if (!guard.allowsHooks()) return false
             Hooks.enableRetirement()
             val motion = Hooks.withDeoptSession(DeoptFeature.LAUNCHER, loader, context) {
-                LauncherMotion(context, loader, guard, configuration)
+                LauncherMotion(context, loader, guard)
             }
             launcherMotion = motion
             launcherHost = context
@@ -362,6 +378,7 @@ class HookEntry : XposedModule() {
 
         @JvmStatic
         fun stopHooks(error: Throwable?) {
+            DexSymbols.cancelPendingPreparation()
             pendingOldHooks.unhookAll()
             Hooks.retireDeoptSessions()
             if (HookEntry.engine != null) {
@@ -528,7 +545,10 @@ class HookEntry : XposedModule() {
                 engine?.close()
                 engine = null
             }
-            if (engine == null) engine = Engine(root)
+            if (!root.isAttachedToWindow) return false
+            if (engine == null) engine = Engine(root) { detached ->
+                if (engine === detached) engine = null
+            }
             engine?.availabilityChanged()
             return true
         }
@@ -566,10 +586,6 @@ class HookEntry : XposedModule() {
 
             override fun onViewDetachedFromWindow(view: View) {
                 detach(view)
-                if (engine?.isAttached() == false) {
-                    engine?.close()
-                    engine = null
-                }
             }
 
             fun detach(view: View) {

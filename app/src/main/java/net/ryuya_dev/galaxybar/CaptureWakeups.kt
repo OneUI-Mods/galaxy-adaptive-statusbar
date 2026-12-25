@@ -1,6 +1,6 @@
 package net.ryuya_dev.galaxybar
 
-/** Main-thread scheduling: events wake one turn; inactive states own no periodic timer. */
+/** メインスレッドで次回の起床を管理し、休止中はイベントだけで復帰する。 */
 internal class CaptureWakeups(
     private val post: (Runnable, Long) -> Unit,
     private val remove: (Runnable) -> Unit,
@@ -25,8 +25,9 @@ internal class CaptureWakeups(
         enabled: Boolean,
         stopped: Boolean,
         interval: Long,
+        waitingForVisibility: Boolean = false,
     ) {
-        val repeat = available && (!configured || (enabled && !stopped))
+        val repeat = available && (!configured || (enabled && !stopped && !waitingForVisibility))
         schedule(if (!repeat) null else if (!configured) 500L else interval)
     }
 

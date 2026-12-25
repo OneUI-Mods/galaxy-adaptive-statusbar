@@ -31,6 +31,7 @@ import android.view.Surface
 import android.view.SurfaceControl
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.widget.ImageView
 import android.widget.TextView
 import net.ryuya_dev.galaxybar.compat.compatibleName
@@ -58,7 +59,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /* UIスレッドで座標を取得し、単一のワーカーでキャプチャと解析を行い、UIスレッドで配色する。 */
-class Engine(root: View) {
+class Engine(root: View, private val onDetached: (Engine) -> Unit) {
     private val root: View
     private val context: Context
     private val motion: StatusBarMotion
@@ -82,6 +83,7 @@ class Engine(root: View) {
                 if (closed || uri?.lastPathSegment == "motion_endpoint") return
                 try {
                     configRevision++
+                    invalidateCapture()
                     if (uri != null && "motion" == uri.getLastPathSegment()) motion.configure(false)
                     if (uri != null && "charging_motion" == uri.getLastPathSegment())
                         ChargingMotion.configure(false)
@@ -90,9 +92,10 @@ class Engine(root: View) {
                     // ワーカーが設定を読む前に旧セッションを無効化する。
                     // キャプチャや設定取得より短い間隔でオフからオンに戻した場合も対象になる。
                     val key: String? = if (uri == null) null else uri.getLastPathSegment()
-                    if (uri == null || uri == ConfigProvider.URI || "enabled" == key)
+                    if (uri == null || uri == ConfigProvider.URI || "enabled" == key) {
+                        if (key == "enabled") session.status.resume()
                         suspendColors()
-                    else if (
+                    } else if (
                         java.util.Set.of<String?>(
                                 "clock",
                                 "notifications",
@@ -114,13 +117,14 @@ class Engine(root: View) {
     private val screenState: BroadcastReceiver =
         object : BroadcastReceiver() {
             override fun onReceive(ignored: Context?, intent: Intent) {
+                if (closed) return
                 displayGeneration++
                 if (Intent.ACTION_SCREEN_OFF == intent.getAction()) {
                     displayAvailability = DisplayAvailability(false, false)
                     motion.cancel("screen off")
                     PrivacySlide.cancel()
                     ChargingMotion.cancel()
-                    epoch++
+                    session.invalidate()
                     restore()
                     worker.execute(Runnable { releaseCapture() })
                 } else displayAvailability = null
@@ -172,19 +176,40 @@ class Engine(root: View) {
     private var capturedRotation: Int = -1
     private var lastConfig: Long = 0
     @Volatile private var configurationLoaded = false
-    private var configReads = 0
-    private var lastStatus: Long = 0
+    @Volatile private var configReads = 0
+    private val session = CaptureSession()
+    private var retryStatus: Runnable? = null
+    private var waitingForVisibility = false
+    private val visibleBounds = Rect()
+    private val layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+        if (waitingForVisibility) availabilityChanged()
+    }
+    private var watchingPosition = false
+    private val positionListener = ViewTreeObserver.OnPreDrawListener {
+        if (waitingForVisibility) availabilityChanged()
+        true
+    }
+    private val visibilityListener = ViewTreeObserver.OnWindowVisibilityChangeListener {
+        if (!closed) wakeups.request()
+    }
+    private val rootListener = object : View.OnAttachStateChangeListener {
+        override fun onViewAttachedToWindow(view: View) = Unit
+
+        override fun onViewDetachedFromWindow(view: View) {
+            if (view !== root || closed) return
+            onDetached(this@Engine)
+            runCatching { close() }.onFailure(Hooks::log)
+        }
+    }
     private var lastDebug: Long = 0
-    private var errors: Int = 0
-    private var epoch: Int = 0
+    private val epoch get() = session.epoch
     private var configRevision: Int = 0
     private var paletteEpoch: Int = 0
     private var analysisEpoch: Int = -1
-    @Volatile private var immediateCapture: Boolean = false
     @Volatile private var renderState: String = "Color hooks: 0; fade callbacks: 0; fade targets: 0"
-    private var stopped: Boolean = false
+    private val stopped get() = session.stopped
     private var wasEnabled: Boolean = false
-    private var closed: Boolean = false
+    private val closed get() = session.closed
     private var applying: Boolean = false
     private var pendingTargetReset: Boolean = false
     private var capture: LayerCapture? = null
@@ -253,7 +278,7 @@ class Engine(root: View) {
                 root,
                 main,
                 Consumer { newBackground: Boolean? ->
-                    epoch++
+                    session.invalidate()
                     // 画面の切り替えは不透明度のフェードで行い、初回の配色に前の画面の色を混ぜない。
                     choreographer!!.removeFrameCallback(fadeFrame)
                     fadeScheduled = false
@@ -262,11 +287,11 @@ class Engine(root: View) {
                         fades.clear()
                         paletteEpoch++
                     }
-                    immediateCapture = true
                     if (!closed) {
                         wakeups.request()
                     }
                 },
+                worker,
             )
         context
             .getContentResolver()
@@ -276,7 +301,11 @@ class Engine(root: View) {
         filter.addAction(Intent.ACTION_SCREEN_ON)
         filter.addAction(Intent.ACTION_USER_PRESENT)
         filter.addAction(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        filter.addAction(Intent.ACTION_CONFIGURATION_CHANGED)
         context.registerReceiver(screenState, filter, Context.RECEIVER_NOT_EXPORTED)
+        root.addOnAttachStateChangeListener(rootListener)
+        root.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
+        root.viewTreeObserver.addOnWindowVisibilityChangeListener(visibilityListener)
         Hooks.log(
             ("GalaxyBar: engine root=" +
                 root.javaClass.compatibleName() +
@@ -300,140 +329,121 @@ class Engine(root: View) {
         if (hz != 5 && hz != 10 && hz != 15 && hz != 30) hz = 10
         if (availability.powerSave || unchangedFrames >= 20 || protectedContent) hz = 5
         val requestedIntervalMs = max(33, 1000 / hz).toLong()
-        // 無効化やスリープ時は直ちに停止する。描画負荷が高い場合は配色の変更や
-        // Home Up からの連続通知でもキャプチャ間隔を守る。
-        if (!busy && !asleep && config.getBoolean("enabled") && !stopped) {
-            val wait = capturePacing.delayMs(SystemClock.elapsedRealtime(), requestedIntervalMs)
-            if (wait > 0L) {
-                wakeups.schedule(wait)
-                return
-            }
-        }
-        if (busy && immediateCapture) {
+        if (busy) {
             wakeups.awaitWorker()
             return
         }
         try {
-            if (!busy) {
-                immediateCapture = false
-                busy = true
-                val now = SystemClock.elapsedRealtime()
-                val enabled = config.getBoolean("enabled")
-                val crop = Rect()
-                val moving = motion.active()
-                val source = motion.colorSource()
-                val sampleWindow: Boolean = moving && source == MotionPalette.Source.WINDOW
-                var visible: Boolean =
-                    root.isAttachedToWindow() && root.isShown() && root.getGlobalVisibleRect(crop)
+            val now = SystemClock.elapsedRealtime()
+            val enabled = config.getBoolean("enabled")
+            val crop = Rect()
+            val moving = motion.active()
+            val source = motion.colorSource()
+            val sampleWindow: Boolean = moving && source == MotionPalette.Source.WINDOW
+            var visible: Boolean =
+                root.isAttachedToWindow && root.windowVisibility == View.VISIBLE &&
+                    root.isShown && root.alpha > 0f && root.getGlobalVisibleRect(crop)
+            if (moving) {
+                val movingCrop = motion.sampleCrop()
+                visible =
+                    root.isAttachedToWindow() &&
+                        movingCrop != null &&
+                        !motion.waitingForSurface()
+                if (movingCrop != null) crop.set(movingCrop)
+            }
+            var allowed: Boolean =
+                enabled &&
+                    !stopped &&
+                    visible &&
+                    !asleep &&
+                    (moving || crop.top == 0) &&
+                    crop.height() < root.getResources().getDisplayMetrics().heightPixels / 4
+            // 座標の対応を確認していない画面の向きでは純正色を維持する。
+            val currentDisplay = root.display
+            allowed = allowed && currentDisplay != null &&
+                currentDisplay.displayId == 0 && currentDisplay.rotation == Surface.ROTATION_0
+            val holdCapture = moving && source == MotionPalette.Source.FROZEN && !asleep && enabled && !stopped
+            allowed = allowed && !holdCapture
+            waitingForVisibility = enabled && !stopped && !asleep && !moving && !allowed
+            // 移動だけでバーが再表示される場合はレイアウト通知が来ない。
+            watchPosition(waitingForVisibility && currentDisplay?.rotation == Surface.ROTATION_0 &&
+                currentDisplay.displayId == 0 && root.windowVisibility == View.VISIBLE)
+            // 休止への遷移には待ち時間を課さず、実キャプチャだけに負荷に応じた間隔を適用する。
+            if (allowed || holdCapture) {
+                val wait = capturePacing.delayMs(now, requestedIntervalMs)
+                if (wait > 0L) {
+                    wakeups.schedule(wait)
+                    return
+                }
+            }
+            if (allowed) motion.prepare(now)
+            if (closed) return
+            if (!allowed) restoreIfNeeded("capture ineligible", holdCapture)
+            var targets = ArrayList<Engine.Target?>()
+            var surfaces = arrayOfNulls<SurfaceControl>(0)
+            if (allowed) {
                 if (moving) {
-                    val movingCrop = motion.sampleCrop()
-                    visible =
-                        root.isAttachedToWindow() &&
-                            movingCrop != null &&
-                            !motion.waitingForSurface()
-                    if (movingCrop != null) crop.set(movingCrop)
+                    for (view in motion.sourceViews()) collect(view!!, targets)
+                    val mapped = ArrayList<Engine.Target?>()
+                    for (target in targets) {
+                        val area: Rect? =
+                            if (sampleWindow) motion.mappedArea(target!!.area!!)
+                            else Rect(target!!.area)
+                        if (Rect.intersects(area!!, crop))
+                            mapped.add(
+                                Engine.Target(
+                                    target!!.view,
+                                    area,
+                                    target!!.start,
+                                    target!!.end,
+                                    target!!.text,
+                                    target!!.key,
+                                    target!!.battery,
+                                    target!!.nativeBattery,
+                                    target.autoPart?.let { part ->
+                                        val mappedPart =
+                                            if (sampleWindow) motion.mappedArea(part.area)
+                                            else Rect(part.area)
+                                        mappedPart?.let { part.copy(area = it) }
+                                    },
+                                    target.dateAndTime,
+                                ),
+                            )
+                    }
+                    targets = mapped
+                } else collect(root, targets)
+                if (targets.isEmpty()) {
+                    restoreIfNeeded("no targets", holdCapture)
+                    allowed = false
                 }
-                var allowed: Boolean =
-                    enabled &&
-                        !stopped &&
-                        visible &&
-                        !asleep &&
-                        (moving || crop.top == 0) &&
-                        crop.height() < root.getResources().getDisplayMetrics().heightPixels / 4
-                // 座標の対応を確認していない画面の向きでは純正色を維持する。
-                val currentDisplay = root.display
-                allowed = allowed && currentDisplay != null &&
-                    currentDisplay.displayId == 0 && currentDisplay.rotation == Surface.ROTATION_0
-                val holdCapture: Boolean =
-                    allowed && moving && source == MotionPalette.Source.FROZEN
-                allowed = allowed && !holdCapture
-                if (allowed) motion.prepare(now)
-                if (closed) return
-                if (
-                    !allowed &&
-                        !moving &&
-                        (!originals.isEmpty() ||
-                            !texts!!.isEmpty() ||
-                            !modern!!.isEmpty() ||
-                            !batteries!!.isEmpty())
-                ) {
-                    epoch++
-                    restore("capture ineligible")
-                }
-                var targets = ArrayList<Engine.Target?>()
-                var surfaces = arrayOfNulls<SurfaceControl>(0)
-                if (allowed) {
-                    if (moving) {
-                        for (view in motion.sourceViews()) collect(view!!, targets)
-                        val mapped = ArrayList<Engine.Target?>()
-                        for (target in targets) {
-                            val area: Rect? =
-                                if (sampleWindow) motion.mappedArea(target!!.area!!)
-                                else Rect(target!!.area)
-                            if (Rect.intersects(area!!, crop))
-                                mapped.add(
-                                    Engine.Target(
-                                        target!!.view,
-                                        area,
-                                        target!!.start,
-                                        target!!.end,
-                                        target!!.text,
-                                        target!!.key,
-                                        target!!.battery,
-                                        target!!.nativeBattery,
-                                        target.autoPart?.let { part ->
-                                            val mappedPart =
-                                                if (sampleWindow) motion.mappedArea(part.area)
-                                                else Rect(part.area)
-                                            mappedPart?.let { part.copy(area = it) }
-                                        },
-                                        target.dateAndTime,
-                                    ),
-                                )
-                        }
-                        targets = mapped
-                    } else collect(root, targets)
-                    val vr = Reflect.callMethod(root, "getViewRootImpl")
-                    val surface: SurfaceControl? =
-                        Reflect.callMethod(vr!!, "getSurfaceControl") as SurfaceControl?
-                    val movingSurface: SurfaceControl? =
-                        if (moving) motion.overlaySurface() else null
-                    surfaces =
-                        if (movingSurface == null) arrayOf<SurfaceControl?>(surface)
-                        else arrayOf<SurfaceControl?>(surface, movingSurface)
-                }
-                val excluded: Array<SurfaceControl?>? = surfaces
-                val selectedTargets: MutableList<Engine.Target?>? = targets
-                val generation: Int = epoch
-                val paletteGeneration: Int = paletteEpoch
-                val run: Boolean = allowed
-                val display = if (run) checkNotNull(currentDisplay).displayId else 0
-                val rotation = if (run) checkNotNull(currentDisplay).rotation else 0
-                val settings = Bundle(config)
-                val revision: Int = configRevision
-                worker.execute(
-                    Runnable {
-                        process(
-                            now,
-                            run,
-                            moving,
-                            holdCapture,
-                            crop,
-                            excluded,
-                            display,
-                            rotation,
-                            selectedTargets!!,
-                            generation,
-                            paletteGeneration,
-                            settings,
-                            revision,
-                        )
-                    },
+            }
+            if (allowed) {
+                val vr = Reflect.callMethod(root, "getViewRootImpl")
+                val surface: SurfaceControl? =
+                    Reflect.callMethod(vr!!, "getSurfaceControl") as SurfaceControl?
+                val movingSurface: SurfaceControl? =
+                    if (moving) motion.overlaySurface() else null
+                surfaces =
+                    if (movingSurface == null) arrayOf<SurfaceControl?>(surface)
+                    else arrayOf<SurfaceControl?>(surface, movingSurface)
+            }
+            val generation = epoch
+            val paletteGeneration = paletteEpoch
+            val display = if (allowed) checkNotNull(currentDisplay).displayId else 0
+            val rotation = if (allowed) checkNotNull(currentDisplay).rotation else 0
+            val settings = Bundle(config)
+            val revision = configRevision
+            busy = true
+            worker.execute {
+                process(
+                    now, allowed, moving, holdCapture, crop, surfaces, display, rotation, targets,
+                    generation, paletteGeneration, settings, revision,
                 )
             }
         } catch (t: Throwable) {
             busy = false
             fail(t)
+            publishStatus(epoch, stopped)
         }
         // 画面状態・ロック解除・設定変更の通知で処理を再開する。
         // 設定取得の再試行は画面を使える間に限り、スリープ中はタイマーを使わない。
@@ -443,6 +453,7 @@ class Engine(root: View) {
             config.getBoolean("enabled"),
             stopped,
             requestedIntervalMs,
+            waitingForVisibility,
         )
     }
 
@@ -477,33 +488,39 @@ class Engine(root: View) {
         }
     }
 
+    /** 設定の読み直し中は進行中のフェードを維持し、古いキャプチャ結果だけを破棄する。 */
+    private fun invalidateCapture() {
+        session.invalidate()
+        if (fadeScheduled) fadeEpoch = epoch
+    }
+
     private fun acceptConfig(fresh: Bundle, revision: Int) {
         if (closed || revision != configRevision) return
         val groupingChanged =
             ColorGrouping.fromPreference(config.getString(ColorGrouping.KEY)) !=
                 ColorGrouping.fromPreference(fresh.getString(ColorGrouping.KEY))
+        invalidateCapture()
         config = fresh
         configurationLoaded = true
         val enabled = fresh.getBoolean("enabled")
+        NativeBatteryView.debug = enabled && fresh.getBoolean("debug")
         val statusBarIconOnly = enabled && fresh.getBoolean(BatteryIconOnly.KEY, false)
         val quickPanelIconOnly = enabled && fresh.getBoolean(BatteryIconOnly.QUICK_PANEL_KEY, false)
         if (BatteryIconOnly.configure(statusBarIconOnly, quickPanelIconOnly)) {
             pendingTargetReset = true
-            immediateCapture = true
         }
         if (pendingTargetReset || groupingChanged) {
             paletteEpoch++
-            epoch++
             restore()
             pendingTargetReset = false
         }
         NotificationIconRepair.configure(NotificationIconStyle.fromPreference(fresh.getString(NotificationIconStyle.KEY)))
         if (enabled != wasEnabled) {
-            epoch++
             restore()
-            stopped = false
+            session.status.resume()
+            lastError = ""
             protectedContent = false
-            errors = 0
+            session.resetErrors()
             wasEnabled = enabled
             if (enabled) {
                 try {
@@ -529,18 +546,22 @@ class Engine(root: View) {
     }
 
     private fun suspendColors(deferRelease: Boolean = true) {
-        epoch++
+        session.invalidate()
         val disabled = Bundle(config)
         disabled.putBoolean("enabled", false)
         config = disabled
         wasEnabled = false
+        NativeBatteryView.debug = false
         if (BatteryIconOnly.configure(false, false)) pendingTargetReset = true
         motion.configure(false)
         // フック解除と基準値の消去より前に、稼働中のアダプターで表示を復元する。
-        restore()
-        HookEntry.disableColors()
-        updateRenderState()
-        if (deferRelease) worker.execute(::releaseCapture) else releaseCapture()
+        try {
+            restore()
+        } finally {
+            if (deferRelease) worker.execute(::releaseCapture) else releaseCapture()
+            HookEntry.disableColors()
+            updateRenderState()
+        }
     }
 
     private fun updateRenderState() {
@@ -604,33 +625,40 @@ class Engine(root: View) {
         settings: Bundle,
         revision: Int,
     ) {
+        var complete: () -> Unit = {}
         var run: Boolean = run
         var holdCapture: Boolean = holdCapture
         try {
+            if (!session.current(generation)) return
             if (!configurationLoaded && now - lastConfig > 750) {
                 refreshConfig(revision)
             }
             // 予約時の状態だけに頼らず、キャプチャや配色の受け渡しの直前に
             // ワーカー側でも電源とロック状態を確認する。
             val displayCheckGeneration = displayGeneration
-            val shouldCheckDisplay = displayAvailability?.canSample == true && config.getBoolean("enabled")
+            val shouldCheckDisplay = (run || holdCapture) && displayAvailability?.canSample == true
             val canUseDisplay = shouldCheckDisplay &&
                 canSampleDisplay(context.getSystemService(PowerManager::class.java))
             if (shouldCheckDisplay && !canUseDisplay) {
-                main.post {
-                    if (!closed && epoch == generation && displayGeneration == displayCheckGeneration) {
+                run = false
+                holdCapture = false
+                complete = {
+                    if (displayGeneration == displayCheckGeneration) {
                         displayGeneration++
                         displayAvailability = DisplayAvailability(false, false)
-                        epoch++
+                        session.invalidate()
                         motion.cancel("display unavailable")
                         restore("display unavailable")
+                        state = PAUSED
                         wakeups.schedule(null)
                     }
                 }
+                releaseCapture()
+                return
             }
             run = run && canUseDisplay
             holdCapture = holdCapture && canUseDisplay
-            if (run && !targets.isEmpty()) {
+            if (run && targets.isNotEmpty()) {
                 if (analysisEpoch != paletteGeneration) {
                     previous.clear()
                     automaticStates.clear()
@@ -654,13 +682,16 @@ class Engine(root: View) {
                             captureSucceeded = it != null
                         }
                     } finally {
-                        capturePacing.completed(
-                            SystemClock.elapsedRealtime(),
-                            currentCapture.lastCaptureCostMs,
-                            captureSucceeded,
-                        )
+                        if (session.current(generation)) {
+                            capturePacing.completed(
+                                SystemClock.elapsedRealtime(),
+                                currentCapture.lastCaptureCostMs,
+                                captureSucceeded,
+                            )
+                        }
                     }
                 try {
+                    if (!session.current(generation)) return
                     val size: Int = bmp!!.getWidth() * bmp!!.getHeight()
                     if (framePixels.size != size) framePixels = IntArray(size)
                     bmp!!.getPixels(
@@ -749,128 +780,111 @@ class Engine(root: View) {
                                 .append('\n')
                         }
                     }
-                    previous.clear()
-                    previous.putAll(nextPrevious)
-                    lastMs = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
-                    frames++
-                    errors = 0
-                    state =
-                        ("Capture OK: " +
-                            bmp!!.getWidth() +
-                            "×" +
-                            bmp!!.getHeight() +
-                            "; targets=" +
-                            activeTargets.size)
-                    main.post(
-                        Runnable {
-                            try {
-                                val current = Rect()
-                                if (
-                                    !closed &&
-                                        epoch == generation &&
-                                        config.getBoolean("enabled") &&
-                                        !stopped &&
-                                        ((moving && motion.active()) ||
-                                            (!moving &&
-                                                !motion.active() &&
-                                                root.getGlobalVisibleRect(current) &&
-                                                current == crop)) &&
-                                        root.display?.rotation == rotation &&
-                                        context.getSystemService(PowerManager::class.java)
-                                            ?.isInteractive == true &&
-                                        context.getSystemService(KeyguardManager::class.java)
-                                            ?.isKeyguardLocked == false
-                                ) {
-                                    if (protectedContent) {
-                                        protectedContent = false
-                                        motion.configure(config.getBoolean("motion", true))
-                                    }
-                                    transition(
-                                        activeTargets,
-                                        colors,
-                                        percentageColors,
-                                        crop,
-                                        generation,
-                                        rotation,
-                                    )
-                                }
-                            } catch (e: Throwable) {
-                                fail(e)
-                            }
-                        },
-                    )
-                    if (settings.getBoolean("debug") && now - lastDebug > 3000) {
-                        val sample = File(context.getCacheDir(), "galaxybar-background.png")
-                        FileOutputStream(sample).use { out ->
-                            bmp!!.compress(CompressFormat.PNG, 100, out)
-                        }
-                        Hooks.log("GalaxyBar: " + state + " ms=" + lastMs + "\n" + details)
+                    if (!session.current(generation)) return
+                    val elapsed = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+                    val summary = "Capture OK: ${frameWidth}×$frameHeight; targets=${activeTargets.size}"
+                    if (debug && now - lastDebug > 3000) {
+                        val sample = File(context.cacheDir, "galaxybar-background.png")
+                        FileOutputStream(sample).use { out -> bmp.compress(CompressFormat.PNG, 100, out) }
+                        Hooks.log("GalaxyBar: $summary ms=$elapsed\n$details")
                         lastDebug = now
+                    }
+                    complete = {
+                        val current = Rect()
+                        if (config.getBoolean("enabled") && !stopped &&
+                            ((moving && motion.active()) ||
+                                (!moving && !motion.active() && root.windowVisibility == View.VISIBLE &&
+                                    root.isShown && root.alpha > 0f && root.getGlobalVisibleRect(current) && current == crop)) &&
+                            root.display?.rotation == rotation &&
+                            canSampleDisplay(context.getSystemService(PowerManager::class.java))
+                        ) {
+                            previous.clear()
+                            previous.putAll(nextPrevious)
+                            lastMs = elapsed
+                            frames++
+                            session.resetErrors()
+                            state = summary
+                            if (protectedContent) {
+                                protectedContent = false
+                                motion.configure(config.getBoolean("motion", true))
+                            }
+                            transition(activeTargets, colors, percentageColors, crop, generation, rotation)
+                        }
                     }
                 } finally {
                     bmp!!.recycle()
                 }
-            } else if (!settings.getBoolean("enabled")) state = "Hook active; module disabled"
-            else if (stopped) state = "Stopped after consecutive errors; toggle module to retry"
-            else
-                state =
-                    "Paused: screen off/locked, status bar hidden, or unsupported display/rotation"
+            } else {
+                complete = {
+                    state = when {
+                        !settings.getBoolean("enabled") -> "Hook active; module disabled"
+                        stopped -> "Stopped after consecutive errors; toggle module to retry"
+                        else -> PAUSED
+                    }
+                }
+            }
             if (!run && !holdCapture) releaseCapture()
-        } catch (t: Throwable) {
-            if (t is LayerCapture.ProtectedContentException) {
-                errors = 0
-                state = "Paused: protected content; standard status bar"
-                main.post(
-                    Runnable {
-                        if (!closed && epoch == generation && !protectedContent) {
+        } catch (error: Throwable) {
+            complete = {
+                when (error) {
+                    is LayerCapture.ProtectedContentException -> {
+                        session.resetErrors()
+                        state = "Paused: protected content; standard status bar"
+                        if (!protectedContent) {
                             protectedContent = true
-                            epoch++
+                            session.invalidate()
                             motion.configure(false)
                             restore("protected content")
                         }
-                    },
-                )
-            } else if (t is BackgroundSamples.Unavailable) {
-                errors = 0
-                unchangedFrames = 0
-                state = "Waiting for an opaque background; standard status bar"
-                main.post(
-                    Runnable {
-                        if (!closed && epoch == generation) restore("background not yet opaque")
-                    },
-                )
-            } else if (t is LayerCapture.UnavailableException) {
-                errors = 0
-                state = "Capture temporarily unavailable (secure, protected, or surface transition)"
-                main.post(
-                    Runnable {
-                        if (!closed && epoch == generation) restore("capture unavailable")
-                    },
-                )
-            } else main.post(Runnable { fail(t) })
-            if (
-                capture != null &&
-                    (t !is LayerCapture.UnavailableException) &&
-                    (t !is BackgroundSamples.Unavailable)
-            ) {
-                capture!!.close()
-                capture = null
+                    }
+                    is BackgroundSamples.Unavailable -> {
+                        session.resetErrors()
+                        unchangedFrames = 0
+                        state = "Waiting for an opaque background; standard status bar"
+                        restore("background not yet opaque")
+                    }
+                    is LayerCapture.UnavailableException -> {
+                        session.resetErrors()
+                        state = "Capture temporarily unavailable (secure, protected, or surface transition)"
+                        restore("capture unavailable")
+                    }
+                    else -> fail(error, generation)
+                }
+            }
+            if (error !is LayerCapture.UnavailableException && error !is BackgroundSamples.Unavailable) {
+                runCatching { releaseCapture() }.onFailure(Hooks::log)
             }
         } finally {
-            try {
-                publishStatus(now, force = !run && !holdCapture)
-            } catch (error: Throwable) {
-                main.post(Runnable { fail(error) })
+            main.post {
+                busy = false
+                wakeups.workerFinished()
+                if (!session.current(generation)) return@post
+                try {
+                    complete()
+                } catch (error: Throwable) {
+                    fail(error, generation)
+                }
+                if (!closed) publishStatus(epoch, (!run && !holdCapture) || stopped)
             }
-            busy = false
-            // キャプチャ中の配色要求は定期確認を行わず、処理の完了を待つ。
-            if (immediateCapture) main.post { wakeups.workerFinished() }
         }
     }
 
-    private fun publishStatus(now: Long, force: Boolean = false) {
-        if (closed) return
-        if (force || now - lastStatus > 2000) {
+    /** 診断の送信はキャプチャの失敗回数や停止判定に影響させない。 */
+    private fun publishStatus(generation: Int, paused: Boolean) {
+        if (!session.current(generation)) return
+        val now = SystemClock.elapsedRealtime()
+        val pause = if (paused) state else null
+        if (!paused && retryStatus != null) {
+            retryStatus?.let { main.removeCallbacks(it) }
+            retryStatus = null
+        }
+        if (!session.status.begin(now, generation, pause)) {
+            scheduleStatusRetry(generation, paused, now)
+            return
+        }
+        retryStatus?.let { main.removeCallbacks(it) }
+        retryStatus = null
+        try {
             val text: String =
                 (state +
                     "\nFrame " +
@@ -900,11 +914,34 @@ class Engine(root: View) {
                     ChargingMotion.status() +
                     "\nLast error: " +
                     lastError)
-            context
-                .getContentResolver()
-                .call(ConfigProvider.URI!!, "status", text, motion.registration())
-            lastStatus = now
+            val registration = motion.registration()
+            worker.execute {
+                if (!session.current(generation)) return@execute
+                val error = runCatching {
+                    checkNotNull(context.contentResolver.call(ConfigProvider.URI!!, "status", text, registration))
+                }.exceptionOrNull()
+                main.post { statusFinished(generation, pause, error) }
+            }
+        } catch (error: Throwable) {
+            statusFinished(generation, pause, error)
         }
+    }
+
+    private fun statusFinished(generation: Int, pause: String?, error: Throwable?) {
+        val now = SystemClock.elapsedRealtime()
+        if (!session.finishStatus(generation, now, pause, error == null)) return
+        if (error != null) {
+            Hooks.log("GalaxyBar: status unavailable: $error")
+            scheduleStatusRetry(generation, pause != null, now)
+        }
+    }
+
+    private fun scheduleStatusRetry(generation: Int, paused: Boolean, now: Long) {
+        val delay = session.status.retryDelay(now)
+        // 稼働中は次のキャプチャで確認できるため、専用の起床は休止中に限る。
+        if (delay == 0L || !paused) return
+        retryStatus?.let { main.removeCallbacks(it) }
+        retryStatus = Runnable { publishStatus(generation, paused) }.also { main.postDelayed(it, delay) }
     }
 
     private fun collect(view: View, out: MutableList<Engine.Target?>) {
@@ -1195,7 +1232,7 @@ class Engine(root: View) {
                 !config.getBoolean("enabled") ||
                 (if (motion.active()) !motion.sampleCrop(fadeGeometry)
                 else
-                    (!root.isShown() ||
+                    (!root.isShown || root.alpha <= 0f || root.windowVisibility != View.VISIBLE ||
                         !root.getGlobalVisibleRect(fadeGeometry) ||
                         (fadeGeometry != fadeCrop))) ||
                 root.display?.rotation != fadeRotation ||
@@ -1387,13 +1424,19 @@ class Engine(root: View) {
         motion.colorsChanged()
     }
 
+    private fun hasTint(frozen: Boolean = false) = needsTintRestore(
+        originals, texts, modern, batteries, nativeBatteries, networkSpeeds,
+        fades, fadeTargets, fadeScheduled, frozen,
+    )
+
+    private fun restoreIfNeeded(reason: String, frozen: Boolean) {
+        if (!hasTint(frozen)) return
+        session.invalidate()
+        restore(reason)
+    }
+
     private fun restore(reason: String? = "configuration or lifecycle") {
-        if (
-            !originals.isEmpty() ||
-                !texts!!.isEmpty() ||
-                !modern!!.isEmpty() ||
-                !batteries!!.isEmpty()
-        )
+        if (hasTint())
             Hooks.log("GalaxyBar: colors restored: " + reason + "; moving=" + motion.active())
         motion.colorState(0, 0)
         choreographer!!.removeFrameCallback(fadeFrame)
@@ -1453,22 +1496,39 @@ class Engine(root: View) {
         }
     }
 
-    private fun fail(t: Throwable) {
-        epoch++
+    private fun fail(t: Throwable, generation: Int = epoch) {
+        if (!session.recordFailure(generation)) return
         restore("error: " + t.javaClass.getSimpleName())
-        errors++
         lastError = t.toString()
         state = "Capture unavailable; standard colors restored"
-        if (errors >= 5) {
-            stopped = true
+        if (stopped) {
             motion.configure(false)
         }
         Hooks.log("GalaxyBar: " + lastError)
     }
 
+    private fun watchPosition(watch: Boolean) {
+        if (watchingPosition == watch) return
+        watchingPosition = watch
+        val tree = root.viewTreeObserver
+        if (!tree.isAlive) return
+        if (watch) tree.addOnPreDrawListener(positionListener)
+        else tree.removeOnPreDrawListener(positionListener)
+    }
+
     /** 通知を伴わない純正のロック解除も、ステータスバーのレイアウト変更で検出する。 */
     fun availabilityChanged() {
+        if (closed) return
         if (displayAvailability?.canSample == false) checkDisplayAvailability()
+        if (waitingForVisibility && root.isShown && root.alpha > 0f && root.windowVisibility == View.VISIBLE &&
+            root.display?.rotation == Surface.ROTATION_0 && root.display?.displayId == 0 &&
+            root.getGlobalVisibleRect(visibleBounds) && visibleBounds.top == 0 &&
+            visibleBounds.height() < root.resources.displayMetrics.heightPixels / 4
+        ) {
+            waitingForVisibility = false
+            watchPosition(false)
+            wakeups.request()
+        }
     }
 
     fun isAttached(): Boolean {
@@ -1493,18 +1553,28 @@ class Engine(root: View) {
 
     private fun closeInternal(deferRelease: Boolean) {
         if (closed) return
-        closed = true
-        motion.close()
+        session.close()
+        watchPosition(false)
+        root.removeOnAttachStateChangeListener(rootListener)
+        root.viewTreeObserver.takeIf { it.isAlive }?.let {
+            it.removeOnGlobalLayoutListener(layoutListener)
+            it.removeOnWindowVisibilityChangeListener(visibilityListener)
+        }
         wakeups.close()
-        context.unregisterReceiver(screenState)
-        context.getContentResolver().unregisterContentObserver(settingsObserver)
-        epoch++
-        suspendColors(deferRelease)
-        main.removeCallbacksAndMessages(null)
-        worker.shutdown()
+        runCatching { motion.close() }.onFailure(Hooks::log)
+        runCatching { context.unregisterReceiver(screenState) }.onFailure(Hooks::log)
+        runCatching { context.contentResolver.unregisterContentObserver(settingsObserver) }.onFailure(Hooks::log)
+        try {
+            suspendColors(deferRelease)
+        } finally {
+            main.removeCallbacksAndMessages(null)
+            worker.shutdown()
+        }
     }
 
     companion object {
+        private const val PAUSED = "Paused: screen off/locked, status bar hidden, or unsupported display/rotation"
+
         @JvmStatic
         private fun samples(
             pixels: IntArray?,

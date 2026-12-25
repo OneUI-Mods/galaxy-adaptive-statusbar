@@ -8,8 +8,10 @@ import android.os.Looper
 import android.os.SystemClock
 import android.view.View
 import android.view.ViewGroup
+import android.view.ViewTreeObserver
 import android.view.ViewTreeObserver.OnPreDrawListener
 import android.widget.ImageView
+import dev.ryuya.xposedkit.snapshotKeys
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredMethod
 import net.ryuya_dev.galaxybar.hook.HookCallback
@@ -22,7 +24,7 @@ import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.abs
 import kotlin.math.min
 
-/** Enlarges only a settled round dot. Samsung keeps ownership of every View scale. */
+/** 純正ビューの拡大率を維持し、静止した真円のドットだけを拡大する。 */
 object PrivacyDots {
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
@@ -36,10 +38,11 @@ object PrivacyDots {
     @Volatile private var displayedFactor = 1f
     private val pending = AtomicReference<DotSnapshot?>()
     private val posted = AtomicBoolean()
-    // Each hierarchy is touched only by its own UI thread (ScreenDecorations on One UI 9).
-    private val presentation = ThreadLocal.withInitial { Presentation() }
+    private val presentation = ThreadPresentation(::Presentation) { current ->
+        runCatching { current.close() }.onFailure(Hooks::log)
+    }
     private val observer = OnPreDrawListener {
-        presentation.get().update()
+        presentation.current(enabled && installed)?.update()
         true
     }
 
@@ -52,12 +55,12 @@ object PrivacyDots {
     fun reservationAlpha() = reservedAlpha
 
     fun attach(root: View?) {
-        // The main status-bar root and ScreenDecorations have different loopers. Never
-        // install the dot observer on the status-bar root or invalidate it from this callback.
+        // ステータスバーとドットの描画スレッドは異なるので、各ビューの所有スレッドに処理を委ねる。
         refresh()
     }
 
     fun refresh() {
+        if (!enabled || !installed) return
         val views =
             synchronized(lock) {
                 corners.removeAll { it.get() == null }
@@ -71,6 +74,8 @@ object PrivacyDots {
         if (!enabled) {
             permitted = false
             reservedAlpha = 0f
+            synchronized(lock) { presentation.clear() }
+            pending.set(null)
             onMain { PrivacySlide.releaseDot() }
         }
         refresh()
@@ -126,10 +131,14 @@ object PrivacyDots {
                 "onDraw",
                 Canvas::class.java,
                 object : HookCallback() {
+                    override fun shouldIntercept(receiver: Any?): Boolean {
+                        val visual = presentation.current(enabled && installed)?.visual ?: return false
+                        return visual.dot === receiver && visual.factor > 1.001f
+                    }
+
                     override fun beforeHookedMethod(p: MethodHookParam) {
-                        val visual = presentation.get().visual ?: return
-                        if (!enabled || visual.dot !== p.thisObject || visual.factor <= 1.001f)
-                            return
+                        val visual = presentation.current(enabled && installed)?.visual ?: return
+                        if (visual.dot !== p.thisObject || visual.factor <= 1.001f) return
                         val canvas = p.args[0] as? Canvas ?: return
                         val save = canvas.save()
                         p.setObjectExtra("privacy-dot-canvas", save)
@@ -166,17 +175,20 @@ object PrivacyDots {
     }
 
     private fun dispatch(view: View) {
-        // View.post also queues correctly before attachment; no ViewTreeObserver mutation
-        // occurs on the caller's thread, including initialize/configure/reset.
-        view.post {
-            view.viewTreeObserver
-                .takeIf { it.isAlive }
-                ?.let {
-                    it.removeOnPreDrawListener(observer)
-                    if (enabled && installed) it.addOnPreDrawListener(observer)
-                }
-            if (enabled && installed) presentation.get().update() else presentation.get().restore()
+        if (!enabled || !installed) return
+        val update = Runnable {
+            val handler = view.handler ?: return@Runnable
+            val tree = view.viewTreeObserver
+            if (!tree.isAlive) return@Runnable
+            val current = synchronized(lock) {
+                if (!enabled || !installed || corners.none { it.get() === view }) return@Runnable
+                presentation.acquire(enabled) { handler.post(it) }
+            } ?: return@Runnable
+            current.observe(tree)
+            current.update()
         }
+        val handler = view.handler
+        if (handler != null) handler.post(update) else if (installed && enabled) view.post(update)
     }
 
     private fun onMain(action: () -> Unit) {
@@ -202,12 +214,12 @@ object PrivacyDots {
                     refresh()
                 }
             } catch (error: Throwable) {
-                // This Runnable is outside the hook callback boundary. A reservation failure
-                // must disable only this presentation, never escape into SystemUI's looper.
+                // 予約の失敗を描画機能内に閉じ込め、例外を SystemUI に伝播させない。
                 enabled = false
+                synchronized(lock) { presentation.clear() }
                 permitted = false
                 reservedAlpha = 0f
-                runCatching { PrivacySlide.releaseDot() }
+                runCatching { PrivacySlide.releaseDot() }.onFailure(Hooks::log)
                 refresh()
                 Hooks.log("GalaxyBar: privacy dot reservation stopped: $error")
             }
@@ -217,6 +229,21 @@ object PrivacyDots {
     private class Presentation {
         var visual: Visual? = null
         private val location = IntArray(2)
+        private val trees = java.util.WeakHashMap<ViewTreeObserver, Boolean>()
+
+        fun observe(tree: ViewTreeObserver) {
+            if (trees.put(tree, true) == null) tree.addOnPreDrawListener(observer)
+        }
+
+        fun close() {
+            // ビューの切断後も、生きている観測先から所有スレッド上で登録を取り除く。
+            try {
+                for (tree in trees.snapshotKeys()) if (tree.isAlive) tree.removeOnPreDrawListener(observer)
+            } finally {
+                trees.clear()
+                restore()
+            }
+        }
 
         fun update() {
             try {
@@ -238,8 +265,7 @@ object PrivacyDots {
                     restore()
                     return
                 }
-                // A callback from a different root must not inspect this hierarchy on the
-                // wrong looper. Native controllers can replace their windows during rotation.
+                // 回転でウィンドウが交代しても、別のスレッドから階層を参照しない。
                 if (target.handler?.looper !== Looper.myLooper()) return
                 val dot =
                     findDot(target)
@@ -270,18 +296,16 @@ object PrivacyDots {
                 displayedFactor = visual?.factor ?: 1f
                 dot.getLocationOnScreen(location)
                 val extra = dot.width * (displayedFactor - 1f) / 2f
-                publish(
+                if (enabled) publish(
                     DotSnapshot(location[0] - extra, PrivacySlideGeometry.unit(target.alpha), round)
                 )
             } catch (error: Throwable) {
-                // This callback is already on the owner's looper: restore here, then notify
-                // the main-thread reservation. A restore cannot fail on a foreign hierarchy.
+                // 所有スレッドで描画を復元してから、メインスレッドの予約を解除する。
                 visual?.close()
                 visual = null
                 active = false
                 displayedFactor = 1f
-                enabled = false
-                publish(DotSnapshot(0f, 0f, false))
+                configure(false)
                 Hooks.log("GalaxyBar: privacy dot presentation stopped: $error")
             }
         }
@@ -291,13 +315,12 @@ object PrivacyDots {
             visual = null
             active = false
             displayedFactor = 1f
-            publish(DotSnapshot(0f, 0f, false))
+            if (enabled) publish(DotSnapshot(0f, 0f, false))
         }
     }
 
     private class Visual(val dot: View) : AutoCloseable {
-        // Clip leases are local to the owner UI thread; the actual dot animation properties
-        // are never read as a baseline or modified by this presentation.
+        // クリップは所有スレッド内で管理し、純正のアニメーション設定には変更を加えない。
         private val clipping = IconClipping.acquire(dot, dot.rootView)
         var factor = 1f
             private set

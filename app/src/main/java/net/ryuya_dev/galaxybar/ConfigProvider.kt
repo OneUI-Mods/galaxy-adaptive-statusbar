@@ -10,12 +10,11 @@ import android.os.Binder
 import android.os.Bundle
 import android.os.IBinder
 import java.util.Arrays
-import kotlin.concurrent.Volatile
 import kotlin.jvm.JvmField
 
 /* 機密情報を含まない設定のみを公開し、各対象アプリには自身の保護状態の報告だけを許可する。 */
 class ConfigProvider : ContentProvider() {
-    @Volatile private var motionEndpoint: IBinder? = null
+    private val motionEndpoint = MotionEndpointRegistry<IBinder>()
     // SharedPreferences はリスナーを弱参照で保持するため、ここで強参照を維持する。
     private val changes: OnSharedPreferenceChangeListener =
         OnSharedPreferenceChangeListener { prefs: SharedPreferences?, key: String? ->
@@ -91,10 +90,19 @@ class ConfigProvider : ContentProvider() {
             if (!callerIs("com.sec.android.app.launcher"))
                 throw SecurityException("One UI Home required")
             val bundle = Bundle()
-            val endpoint: IBinder? = motionEndpoint
+            val prefs = requireNotNull(context).getSharedPreferences("config", 0)
+            bundle.putBoolean("enabled", prefs.getBoolean("enabled", false))
+            bundle.putBoolean("motion", prefs.getBoolean("motion", true))
+            val endpoint = motionEndpoint.current()
             if (endpoint != null && endpoint.isBinderAlive())
                 bundle.putBinder("motion_endpoint", endpoint)
             return bundle
+        }
+        if (method == "unregister_motion_endpoint") {
+            if (!callerIs("com.android.systemui")) throw SecurityException("SystemUI required")
+            val endpoint = requireNotNull(extras?.getBinder("motion_endpoint"))
+            if (motionEndpoint.unregister(endpoint)) notifyMotionChange()
+            return Bundle.EMPTY
         }
         if (method == "status" || method == "guard_status") {
             val system = callerIs("com.android.systemui")
@@ -103,17 +111,8 @@ class ConfigProvider : ContentProvider() {
             if (!system && !launcher) throw SecurityException("Hook host required")
             if (!system && extras != null && extras.containsKey("motion_endpoint"))
                 throw SecurityException("SystemUI required to register motion endpoint")
-            if (extras != null && extras.getBinder("motion_endpoint") != null) {
-                val endpoint = extras.getBinder("motion_endpoint")
-                if (motionEndpoint !== endpoint) {
-                    motionEndpoint = endpoint
-                    getContext()!!
-                        .getContentResolver()
-                        .notifyChange(
-                            ConfigProvider.URI!!.buildUpon().appendPath("motion_endpoint").build(),
-                            null,
-                        )
-                }
+            extras?.getBinder("motion_endpoint")?.let { endpoint ->
+                if (motionEndpoint.register(endpoint)) notifyMotionChange()
             }
             if (method == "guard_status") {
                 requireNotNull(extras) { "Guard status required" }
@@ -142,6 +141,12 @@ class ConfigProvider : ContentProvider() {
             return Bundle.EMPTY
         }
         throw IllegalArgumentException(method)
+    }
+
+    private fun notifyMotionChange() {
+        requireNotNull(context).contentResolver.notifyChange(
+            URI!!.buildUpon().appendPath("motion_endpoint").build(), null,
+        )
     }
 
     private fun callerIs(expected: String?): Boolean {

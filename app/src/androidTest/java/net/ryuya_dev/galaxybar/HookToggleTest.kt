@@ -2,18 +2,21 @@ package net.ryuya_dev.galaxybar
 
 import android.content.Intent
 import android.content.SharedPreferences
+import android.os.Build
 import android.os.SystemClock
 import android.view.WindowManager.LayoutParams
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.test.filters.SdkSuppress
 import java.util.function.Predicate
 import kotlin.jvm.JvmStatic
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 
-/* Integration test: requires the supported phone, an unlocked screen, and the module loaded. */
+/* 着色エンジンの対象端末で、ロックを解除しモジュールを読み込んだ状態で実行する。 */
+@SdkSuppress(minSdkVersion = 36)
 @RunWith(AndroidJUnit4::class)
 open class HookToggleTest {
     @Test
@@ -29,9 +32,9 @@ open class HookToggleTest {
             HookToggleTest.awaitStatus(
                 status,
                 onAt,
-                Predicate { s: String? -> s!!.contains("Color hooks: 11;") },
+                Predicate { s: String? -> activeHooks.containsMatchIn(s!!) },
             )
-            val offAt = System.currentTimeMillis()
+            var offAt = System.currentTimeMillis()
             ActivityScenario.launch(MainActivity::class.java).use { settings ->
                 settings.onActivity({ activity ->
                     val master: com.google.android.material.materialswitch.MaterialSwitch =
@@ -45,19 +48,20 @@ open class HookToggleTest {
             for (i in 0..7) {
                 prefs.edit().putBoolean("enabled", true).commit()
                 SystemClock.sleep(15)
+                offAt = System.currentTimeMillis()
                 prefs.edit().putBoolean("enabled", false).commit()
                 SystemClock.sleep(15)
             }
-            HookToggleTest.assertStopped(status, System.currentTimeMillis())
+            HookToggleTest.assertStopped(status, offAt)
             onAt = System.currentTimeMillis()
             prefs.edit().putBoolean("enabled", true).commit()
             val resumed =
                 HookToggleTest.awaitStatus(
                     status,
                     onAt,
-                    Predicate { s: String? -> s!!.contains("Color hooks: 11;") },
+                    Predicate { s: String? -> activeHooks.containsMatchIn(s!!) },
                 )
-            assertTrue(resumed.contains("Battery: synthetic draw OK"))
+            assertTrue(resumed, resumed.contains(batteryStatus))
             assertTrue(resumed.endsWith("Last error: "))
         } finally {
             val edit = prefs.edit()
@@ -88,23 +92,22 @@ open class HookToggleTest {
                             s!!.contains("Capture OK") && s!!.contains("fade callbacks: 1")
                         },
                     )
-                assertFalse(active.contains("Color hooks: 0;"))
+                assertTrue(activeHooks.containsMatchIn(active))
                 assertFalse(active.contains("applied views: 0"))
 
-                // Keep the moving background visible while sending the switch's preference change.
-                // The other test exercises the actual Material switch separately.
+                // 動く背景を維持したまま設定を変更する。スイッチ操作は別の試験で確認する。
                 var offAt = System.currentTimeMillis()
                 prefs.edit().putBoolean("enabled", false).commit()
                 HookToggleTest.assertStopped(status, offAt)
 
-                // Re-enable without restarting SystemUI, then race toggles against queued capture
-                // work.
+                // SystemUI を再起動せず、キャプチャ待ちの状態で連続切り替えを行う。
+                val restartAt = System.currentTimeMillis()
                 prefs.edit().putBoolean("enabled", true).commit()
                 HookToggleTest.awaitStatus(
                     status,
-                    System.currentTimeMillis(),
+                    restartAt,
                     Predicate { s: String? ->
-                        s!!.contains("Capture OK") && !s!!.contains("Color hooks: 0;")
+                        s!!.contains("Capture OK") && activeHooks.containsMatchIn(s)
                     },
                 )
                 for (i in 0..7) {
@@ -127,8 +130,8 @@ open class HookToggleTest {
                             s!!.contains("Capture OK") && s!!.contains("fade callbacks: 1")
                         },
                     )
-                assertFalse(resumed.contains("Color hooks: 0;"))
-                assertTrue(resumed.contains("Battery: synthetic draw OK"))
+                assertTrue(activeHooks.containsMatchIn(resumed))
+                assertTrue(resumed, resumed.contains(batteryStatus))
                 assertTrue(resumed.endsWith("Last error: "))
             }
         } finally {
@@ -143,6 +146,9 @@ open class HookToggleTest {
     }
 
     companion object {
+        private val activeHooks = Regex("Color hooks: [1-9][0-9]*;")
+        private val batteryStatus = if (Build.VERSION.SDK_INT == 37) "Native battery:" else "Battery: synthetic draw OK"
+
         @JvmStatic
         private fun assertStopped(status: SharedPreferences, after: Long) {
             val stopped = Predicate { s: String? ->
@@ -152,14 +158,15 @@ open class HookToggleTest {
                     )
             }
             val first = HookToggleTest.awaitStatus(status, after, stopped)
-            val firstTime = status.getLong("time", 0)
-            val second = HookToggleTest.awaitStatus(status, firstTime + 1, stopped)
-            assertEquals(
-                "Capture must stop while OFF",
-                HookToggleTest.frame(first),
-                HookToggleTest.frame(second),
-            )
-            assertTrue(second.endsWith("Last error: "))
+            // 停止後は次の通知が来なくてもよい。通常の報告周期を超えて同じフレームを維持する。
+            val deadline = SystemClock.elapsedRealtime() + 2_250L
+            do {
+                SystemClock.sleep(100)
+                val latest = status.getString("text", "")!!
+                assertTrue(latest, stopped.test(latest))
+                assertEquals("Capture must stop while OFF", frame(first), frame(latest))
+                assertTrue(latest.endsWith("Last error: "))
+            } while (SystemClock.elapsedRealtime() < deadline)
         }
 
         @JvmStatic

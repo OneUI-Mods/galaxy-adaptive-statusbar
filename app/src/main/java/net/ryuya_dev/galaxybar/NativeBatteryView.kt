@@ -39,7 +39,7 @@ object NativeBatteryView {
     @Volatile private var observation: String = "waiting for native draw"
     private var observationInstalled: Boolean = false
     private var failed: Boolean = false
-    @Volatile private var effectState: String = "native"
+    @Volatile internal var debug = false
     private var drawSize: Method? = null
     private val entries: MutableMap<View?, NativeBatteryView.Entry?> =
         WeakHashMap<View?, NativeBatteryView.Entry?>()
@@ -84,8 +84,6 @@ object NativeBatteryView {
         entry.active = true
         entry.body = body
         entry.text = text
-        NativeBatteryView.effectState =
-            "adaptive=" + Integer.toHexString(body) + "/" + Integer.toHexString(text)
         val owner = entry.owner.get()
         if (owner != null) owner.invalidate()
     }
@@ -95,7 +93,6 @@ object NativeBatteryView {
         val entry = NativeBatteryView.entries.get(view)
         if (entry == null || !entry.active) return
         entry.active = false
-        NativeBatteryView.effectState = "native"
         // 自前の描画レイヤーからのみ効果を外す。
         if (entry.layer != null) entry!!.layer!!.setRenderEffect(null)
         val owner = entry.owner.get()
@@ -163,10 +160,10 @@ object NativeBatteryView {
     fun resetObservation() {
         NativeBatteryView.observationInstalled = false
         NativeBatteryView.failed = false
+        debug = false
         NativeBatteryView.drawSize = null
         NativeBatteryView.drawing.remove()
         NativeBatteryView.observation = "waiting for native draw"
-        NativeBatteryView.effectState = "native"
         for (view in NativeBatteryView.entries.snapshotKeys()) NativeBatteryView.restore(view)
         NativeBatteryView.entries.clear()
     }
@@ -191,14 +188,14 @@ object NativeBatteryView {
         draw!!.compatibleDeclaredMethod("invoke", Any::class.java)
         draw!!.compatibleDeclaredField(layoutFieldName)
         draw!!.compatibleDeclaredField(paintFieldName)
-        val scope = Reflect.findClass("androidx.compose.ui.graphics.drawscope.DrawScope", loader)
-        for (method in scope!!.getMethods()) if (
-            method.compatibleName().startsWith("getSize-") &&
-                method.getParameterCount() == 0 &&
-                method.getReturnType() == Long::class.javaPrimitiveType
-        )
-            NativeBatteryView.drawSize = method
-        if (NativeBatteryView.drawSize == null) throw NoSuchMethodException("DrawScope size")
+        // 詳細診断用の契約が変わっても着色は継続する。
+        drawSize = runCatching {
+            Reflect.findClass("androidx.compose.ui.graphics.drawscope.DrawScope", loader)
+                .methods.firstOrNull { method ->
+                    method.compatibleName().startsWith("getSize-") &&
+                        method.parameterCount == 0 && method.returnType == Long::class.javaPrimitiveType
+                }
+        }.getOrNull()
         HookRegistry.lifecycle(
             owner,
             "dispatchDraw",
@@ -294,46 +291,12 @@ object NativeBatteryView {
                         val layout = BatteryIconOnly.effectiveLayout(
                             Reflect.getObjectField(p.thisObject!!, layoutFieldName), view,
                         )
-                        val paint: Paint? = Reflect.getObjectField(p.thisObject!!, paintFieldName) as Paint?
-                        val size: Long = NativeBatteryView.drawSize!!.invoke(p!!.args!![0]) as Long
-                        val context = Reflect.callMethod(p!!.args!![0]!!, "getDrawContext")
-                        val composeCanvas = Reflect.callMethod(context!!, "getCanvas")
-                        val canvas: Canvas? =
-                            Reflect.getObjectField(composeCanvas!!, "internalCanvas") as Canvas?
-                        val matrix = Matrix()
-                        canvas!!.getMatrix(matrix)
-                        val entry = NativeBatteryView.entries.get(view)
-                        entry!!.snapshot =
-                            NativeBatteryView.snapshot(
-                                layout,
-                                paint!!,
-                                Reflect.getObjectField(p.thisObject!!, textFieldName).toString(),
-                            )
-                        val position = IntArray(2)
-                        view.getLocationOnScreen(position)
-                        NativeBatteryView.observation =
-                            ("view=" +
-                                view.getWidth() +
-                                "x" +
-                                view.getHeight() +
-                                " at " +
-                                position[0] +
-                                "," +
-                                position[1] +
-                                "; canvas=" +
-                                java.lang.Float.intBitsToFloat((size shr 32).toInt()) +
-                                "x" +
-                                java.lang.Float.intBitsToFloat(size.toInt()) +
-                                "; layout=" +
-                                Reflect.getIntField(layout!!, "totalWidthPx") +
-                                "x" +
-                                Reflect.getIntField(layout!!, "totalHeightPx") +
-                                "; frame=" +
-                                Integer.toHexString(Reflect.getIntField(layout!!, "frameColor")) +
-                                "; text=" +
-                                Integer.toHexString(paint!!.getColor()) +
-                                "; transform=" +
-                                matrix.toShortString())
+                        val paint = Reflect.getObjectField(p.thisObject!!, paintFieldName) as Paint
+                        val entry = entries[view] ?: return
+                        entry.snapshot = snapshot(
+                            layout, paint, Reflect.getObjectField(p.thisObject!!, textFieldName).toString(),
+                        )
+                        if (debug) entry.details = runCatching { drawDetails(p.args[0]) }.getOrNull()
                     } catch (error: Throwable) {
                         NativeBatteryView.disableEffect(
                             "native draw observation unavailable: " +
@@ -343,6 +306,18 @@ object NativeBatteryView {
                 }
             },
         )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun drawDetails(scope: Any?): String? {
+        val size = drawSize?.invoke(scope) as? Long ?: return null
+        val context = Reflect.callMethod(scope!!, "getDrawContext")
+        val composeCanvas = Reflect.callMethod(context!!, "getCanvas")
+        val canvas = Reflect.getObjectField(composeCanvas!!, "internalCanvas") as Canvas
+        val matrix = Matrix()
+        canvas.getMatrix(matrix)
+        return "; canvas=${Float.fromBits((size shr 32).toInt())}x${Float.fromBits(size.toInt())}" +
+            "; transform=${matrix.toShortString()}"
     }
 
     @JvmStatic
@@ -455,17 +430,34 @@ object NativeBatteryView {
         return max(max(r, g), b) - min(min(r, g), b) <= 17
     }
 
+    /** 状態報告の直前にメインスレッドで最後の描画内容を読み出す。 */
     @JvmStatic
-    fun health(): String? {
-        return if (Build.VERSION.SDK_INT == 37)
-            "\nNative battery: " +
-                NativeBatteryView.observation +
-                "; " +
-                NativeBatteryView.effectState + "; iconOnly=" + BatteryIconOnly.statusSummary()
-        else ""
+    fun health(): String {
+        if (Build.VERSION.SDK_INT != 37) return ""
+        val pair = entries.snapshotPairs().firstOrNull { (view, entry) ->
+            view?.isAttachedToWindow == true && entry?.snapshot != null
+        }
+        val view = pair?.first
+        val entry = pair?.second
+        val snapshot = entry?.snapshot
+        val shape = snapshot?.geometry?.shape
+        val description = if (failed || view == null || entry == null || snapshot == null || shape == null) {
+            observation
+        } else {
+            val position = IntArray(2)
+            view.getLocationOnScreen(position)
+            val effect = if (entry.active) "adaptive=${entry.body.toUInt().toString(16)}/${entry.text.toUInt().toString(16)}"
+                else "native"
+            "view=${view.width}x${view.height} at ${position[0]},${position[1]}" +
+                "; layout=${shape.width}x${shape.height}; frame=${Integer.toHexString(snapshot.body)}" +
+                "; text=${Integer.toHexString(snapshot.text)}" +
+                (if (debug) entry.details.orEmpty() else "") + "; $effect"
+        }
+        return "\nNative battery: $description; iconOnly=${BatteryIconOnly.statusSummary()}"
     }
 
     private class Entry {
+        var details: String? = null
         @JvmField var owner: WeakReference<View?> = WeakReference<View?>(null)
         @JvmField var snapshot: NativeBatteryView.Snapshot? = null
         @JvmField var palette: NativeBatteryPalette? = null

@@ -73,6 +73,8 @@ object BatteryAdapter {
         )
         val replacePaint: HookCallback =
             object : HookCallback() {
+                override fun shouldIntercept(receiver: Any?) = drawing.get() != null
+
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val state = BatteryAdapter.drawing.get()
                     if (state != null) {
@@ -114,6 +116,8 @@ object BatteryAdapter {
         )
         val specialIcon: HookCallback =
             object : HookCallback() {
+                override fun shouldIntercept(receiver: Any?) = drawing.get() != null
+
                 override fun beforeHookedMethod(p: MethodHookParam) {
                     val state = BatteryAdapter.drawing.get()
                     if (state == null) return

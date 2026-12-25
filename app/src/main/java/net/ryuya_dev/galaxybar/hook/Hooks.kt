@@ -117,6 +117,7 @@ object Hooks {
                 .setExceptionMode(XposedInterface.ExceptionMode.PASSTHROUGH)
                 .setId("galaxy-${ids.incrementAndGet()}")
                 .intercept { chain ->
+                    // 描画対象の事前判定も旧世代の呼び出し停止に従わせる。
                     hotReloadGate.invoke(chain) { callback.intercept(chain) }
                 }
         ).also {

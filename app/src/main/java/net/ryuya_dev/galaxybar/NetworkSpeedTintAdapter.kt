@@ -22,7 +22,7 @@ import kotlin.jvm.JvmRecord
 import kotlin.jvm.JvmStatic
 import kotlin.math.abs
 
-/* Colors the two-line native speed label without replacing its frequently updated text. */
+/* 頻繁に更新される純正通信速度の文字列を置き換えず、二行の表示に配色を適用する。 */
 object NetworkSpeedTintAdapter {
     private const val OWNER: String = "com.android.systemui.statusbar.policy.NetspeedView"
     private val standard: MutableMap<TextView?, ColorStateList?> =
@@ -143,7 +143,7 @@ object NetworkSpeedTintAdapter {
                         val width = view.measuredWidth
                         if (widths.size != 10 || widths.any { it != width }) return
                     }
-                    // A later native measure still receives the same update marker.
+                    // 後続の純正計測にも同じ更新フラグを渡す。
                     contentUpdated.setBoolean(container, true)
                     p.setResult(null)
                     if (!reported) {
@@ -200,7 +200,7 @@ object NetworkSpeedTintAdapter {
     @JvmStatic
     fun restore(view: TextView) {
         NetworkSpeedTintAdapter.applied.remove(view)
-        val baseline = NetworkSpeedTintAdapter.standard.get(view)
+        val baseline = NetworkSpeedTintAdapter.standard.remove(view)
         if (baseline != null) view.setTextColor(baseline)
         val nativeValue = NetworkSpeedTintAdapter.standardSpacing.remove(view)
         if (nativeValue != null) view.setLineSpacing(nativeValue.extra, nativeValue.multiplier)
@@ -208,14 +208,7 @@ object NetworkSpeedTintAdapter {
 
     @JvmStatic
     fun reset() {
-        for (view in NetworkSpeedTintAdapter.applied.snapshotKeys()) {
-            if (view == null) continue
-            val baseline = NetworkSpeedTintAdapter.standard.get(view)
-            if (baseline != null) view.setTextColor(baseline)
-            val nativeValue = NetworkSpeedTintAdapter.standardSpacing.get(view)
-            if (nativeValue != null)
-                view.setLineSpacing(nativeValue.extra, nativeValue.multiplier)
-        }
+        for (view in applied.snapshotKeys()) if (view != null) restore(view)
         NetworkSpeedTintAdapter.standardSpacing.clear()
         NetworkSpeedTintAdapter.applied.clear()
         NetworkSpeedTintAdapter.standard.clear()

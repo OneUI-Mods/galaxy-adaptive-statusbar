@@ -8,6 +8,7 @@ import android.os.*
 import net.ryuya_dev.galaxybar.BackgroundExecutors
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import org.json.JSONObject
 
 /** モジュールで探索対象を固定し、外部から任意の APK や検索条件を指定できないようにする。 */
@@ -15,11 +16,12 @@ class DexKitProvider : ContentProvider() {
     private val worker = BackgroundExecutors.serial("DexKitFirstStartup")
     private val results = ConcurrentHashMap<String, Pair<String, GenerationStore.Result>>()
     private val pending = ConcurrentHashMap.newKeySet<String>()
+    private val refreshQueued = AtomicBoolean()
     private val discoveryStarts = java.util.concurrent.atomic.AtomicInteger()
 
     override fun onCreate(): Boolean {
         // メインスレッドでの PackageManager / ディスク I/O ブロックを避けるため非同期で初期化する。
-        worker.execute { refresh() }
+        requestRefresh()
         return true
     }
 
@@ -55,60 +57,62 @@ class DexKitProvider : ContentProvider() {
             null
         }
 
-    private fun refresh() {
-        for (pkg in DexKitConfig.TARGETS) {
-            if (pkg !in DexKitConfig.PROFILE_PACKAGES[Build.VERSION.SDK_INT].orEmpty()) continue
-            val (generation, files) = identity(pkg) ?: continue
-            if (results[pkg]?.first == generation || generation in pending) continue
-            val store = GenerationStore(File(context!!.filesDir, "dexkit-bindings/$pkg"))
-            val cached = store.readExisting(generation)?.takeUnless(GenerationStore::isRetryable)
-            if (cached != null) {
-                results[pkg] = generation to cached
-                store.pruneExcept(setOf(generation))
-                continue
-            }
-            if (!pending.add(generation)) continue
-            worker.execute {
-                try {
-                    val result =
-                        store.readOrExplore(generation) {
-                            discoveryStarts.incrementAndGet()
-                            val profiles = catalog().getJSONArray("profiles")
-                            val output = linkedMapOf<String, String?>()
-                            var matchedProfile = false
-                            for (i in 0 until profiles.length()) {
-                                val profile = profiles.getJSONObject(i)
-                                if (
-                                    profile.getString("package") != pkg ||
-                                        profile.getInt("sdk") != Build.VERSION.SDK_INT
-                                )
-                                    continue
-                                // プロファイルはベース APK 用なので、未知の分割 APK のクラスは既存の判定に任せる。
-                                val resolved = DexKitEngine.explore(files.first(), profile)
-                                for ((key, value) in resolved) {
-                                    if (!output.containsKey(key)) output[key] = value
-                                    else if (output[key] != value) output[key] = null
-                                }
-                                matchedProfile = true
-                            }
-                            check(matchedProfile) { "No reviewed Android profile" }
-                            output
-                        }
-                    // 一時的な失敗は通知による再試行ループを避け、次の問い合わせで再探索する。
-                    if (result.state == "native-unavailable") return@execute
-                    results[pkg] = generation to result
-                    store.pruneExcept(setOf(generation))
-                    context!!
-                        .contentResolver
-                        .notifyChange(
-                            Uri.parse("content://${context!!.packageName}.dexkit/ready"),
-                            null,
-                        )
-                } finally {
-                    pending.remove(generation)
-                }
+    private fun requestRefresh() {
+        if (!refreshQueued.compareAndSet(false, true)) return
+        worker.execute {
+            try {
+                refresh()
+            } finally {
+                refreshQueued.set(false)
             }
         }
+    }
+
+    /** 同じ探索バッチだけで共有し、全パッケージの処理後はカタログへの参照を残さない。 */
+    private fun refresh() {
+        val profiles by lazy(LazyThreadSafetyMode.NONE) { catalog().getJSONArray("profiles") }
+        var changed = false
+        for (pkg in DexKitConfig.PROFILE_PACKAGES[Build.VERSION.SDK_INT].orEmpty()) {
+            val (generation, files) = identity(pkg) ?: continue
+            if (results[pkg]?.first == generation || !pending.add(generation)) continue
+            try {
+                val store = GenerationStore(File(context!!.filesDir, "dexkit-bindings/$pkg"))
+                val result = try {
+                    store.discover(generation) {
+                        discoveryStarts.incrementAndGet()
+                        val output = linkedMapOf<String, String?>()
+                        var matchedProfile = false
+                        for (index in 0 until profiles.length()) {
+                            val profile = profiles.getJSONObject(index)
+                            if (profile.getString("package") != pkg ||
+                                profile.getInt("sdk") != Build.VERSION.SDK_INT
+                            ) continue
+                            // ベース APK だけを探索し、異なる候補があれば未解決とする。
+                            val resolved = DexKitEngine.explore(files.first(), profile)
+                            for ((key, value) in resolved) {
+                                if (!output.containsKey(key)) output[key] = value
+                                else if (output[key] != value) output[key] = null
+                            }
+                            matchedProfile = true
+                        }
+                        check(matchedProfile) { "No reviewed Android profile" }
+                        output
+                    }
+                } catch (_: Exception) {
+                    GenerationStore.Result("failed")
+                }
+                if (identity(pkg)?.first != generation) continue
+                results[pkg] = generation to result
+                changed = true
+                runCatching { store.pruneExcept(setOf(generation)) }
+                    .onFailure { android.util.Log.w("GalaxyBar", "Failed to prune bindings", it) }
+            } finally {
+                pending.remove(generation)
+            }
+        }
+        if (changed) context!!.contentResolver.notifyChange(
+            Uri.parse("content://${context!!.packageName}.dexkit/ready"), null,
+        )
     }
 
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle {
@@ -116,13 +120,14 @@ class DexKitProvider : ContentProvider() {
         val own = uid == context!!.applicationInfo.uid
         if (method == "status") {
             require(own || uid == 2000 || uid == 0) { "Status caller unavailable" }
-            refresh()
+            requestRefresh()
             return Bundle().apply {
                 putString("state", if (pending.isEmpty()) "idle" else "preparing")
                 putInt("completed", results.size)
                 putInt("discoveryStarts", discoveryStarts.get())
                 for ((pkg, value) in results) {
                     putString(pkg, value.second.state)
+                    value.second.bindings["reason"]?.let { putString("$pkg.reason", it) }
                     putInt("$pkg.unresolved", value.second.bindings.values.count { it == null })
                 }
             }
@@ -138,16 +143,24 @@ class DexKitProvider : ContentProvider() {
             "Host UID mismatch"
         }
         if (method.startsWith("feature_")) return feature(method, checkNotNull(extras))
-        refresh()
+        requestRefresh()
         val merged = linkedMapOf<String, String?>()
         var ready = true
+        var failure: String? = null
         for (pkg in DexKitConfig.TARGETS) {
             if (pkg !in DexKitConfig.PROFILE_PACKAGES[Build.VERSION.SDK_INT].orEmpty()) continue
-            val expected = identity(pkg) ?: continue
+            val expected = identity(pkg)
+            if (expected == null) {
+                if (pkg == arg) ready = false
+                continue
+            }
             val result = results[pkg]
             if (result == null || result.first != expected.first) {
                 ready = false
                 continue
+            }
+            if (pkg == arg && result.second.state != "ready") {
+                failure = result.second.bindings["reason"] ?: result.second.state
             }
             val data =
                 if (result.second.state == "ready") result.second.bindings
@@ -157,8 +170,15 @@ class DexKitProvider : ContentProvider() {
         }
         return Bundle().apply {
             putInt("moduleVersion", BuildConfig.VERSION_CODE)
-            putBoolean("ready", ready)
-            if (ready) {
+            putString("state", when {
+                failure != null -> "failed"
+                ready -> "ready"
+                else -> "preparing"
+            })
+            putBoolean("ready", ready && failure == null)
+            if (failure != null) {
+                putString("failure", failure)
+            } else if (ready) {
                 val bytes = GenerationStore.encode(GenerationStore.Result("ready", merged))
                 check(bytes.size <= 512 * 1024) { "Binding bundle too large" }
                 putByteArray("snapshot", bytes)

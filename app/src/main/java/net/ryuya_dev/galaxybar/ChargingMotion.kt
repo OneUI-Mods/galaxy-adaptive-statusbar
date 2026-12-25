@@ -12,6 +12,7 @@ import android.view.View
 import android.view.View.OnAttachStateChangeListener
 import android.view.ViewGroup
 import android.view.ViewTreeObserver.OnPreDrawListener
+import android.view.ViewTreeObserver.OnGlobalLayoutListener
 import dev.ryuya.xposedkit.snapshotElements
 import net.ryuya_dev.galaxybar.compat.GalaxyBarDexResolvers
 import net.ryuya_dev.galaxybar.compat.compatibleDeclaredField
@@ -30,7 +31,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import kotlin.math.abs
 
-/** Keeps the native charging VI, including its battery crossfade and spring animation. */
+/** バッテリーのクロスフェードとばねの動きを含む純正の充電演出を維持する。 */
 internal object ChargingMotion {
     private const val BASE = "com.android.systemui.statusbar."
     private val main = Handler(Looper.getMainLooper())
@@ -58,7 +59,7 @@ internal object ChargingMotion {
     }
 
     fun observeSpeed(view: View) {
-        observedSpeeds.add(view)
+        if (observedSpeeds.add(view)) session?.invalidateSpeeds()
     }
 
     fun attach(view: View) {
@@ -185,9 +186,7 @@ internal object ChargingMotion {
                 *args,
                 object : HookCallback() {
                     override fun beforeHookedMethod(p: MethodHookParam) {
-                        // Only remove the charging-specific reason. Fullscreen, keyguard, disable
-                        // flags and Samsung's other visibility requests still run through native
-                        // code.
+                        // 充電による非表示だけを除外し、全画面表示やロックなど他の判定は純正処理に任せる。
                         if (
                             enabled &&
                                 root.get()?.isAttachedToWindow == true &&
@@ -218,9 +217,7 @@ internal object ChargingMotion {
                             if (session?.chip === owner && session?.icons === icons) return
                             preparation = "battery"
                             val nativeBattery = meter!!.invoke(owner) as? View ?: return
-                            // One UI 9 can retain the legacy BatteryMeterView at width zero while
-                            // drawing its dedicated Compose sibling. Use the visible anchor only;
-                            // Samsung still owns the legacy view's alpha animation.
+                            // 幅がゼロの旧ビューが残る場合は可視の基準点だけを使い、旧ビューの透明度は純正処理に任せる。
                             val battery = batteryAnchor(nativeBattery) ?: return
                             preparation = "background"
                             val growing = background!!.get(owner) as? View ?: return
@@ -253,9 +250,7 @@ internal object ChargingMotion {
                     override fun beforeHookedMethod(p: MethodHookParam) {
                         val active = session ?: return
                         if (enabled && translatedView!!.get(p.thisObject) === active.icons) {
-                            // Replace only Samsung's fixed-distance icon translation. Its animator
-                            // still runs to completion, and its separate battery alpha is
-                            // untouched.
+                            // 固定距離のアイコン移動だけを置換し、純正アニメーションと電池の透明度は維持する。
                             p.setResult(null)
                         }
                     }
@@ -310,10 +305,7 @@ internal object ChargingMotion {
                         if (stateValue.invoke(cleanupHidden.get(p.thisObject)) != false) return
                         val remaining = active.batteryReturnDelay()
                         if (remaining < 16L) return
-                        // Suspend this native coroutine normally. Its unchanged label-zero body
-                        // runs when DelayKt resumes the same continuation; cancellation still
-                        // arrives as Result.Failure and passes directly through the native code.
-                        // No Compose state, coroutine label or completion is modified.
+                        // 純正コルーチンを通常どおり中断し、再開とキャンセルの処理は変更しない。
                         p.setResult(delay.invoke(null, remaining, p.thisObject))
                     }
                 },
@@ -323,8 +315,7 @@ internal object ChargingMotion {
                 "resetSystemIconState",
                 object : HookCallback() {
                     override fun afterHookedMethod(p: MethodHookParam) {
-                        // Native reset writes translationX=0. Restore our last displayed position
-                        // before the next draw, then animate home instead of snapping to it.
+                        // 純正のリセット後、描画前に直前の位置を復元してから元の位置まで移動する。
                         if (session?.chip === p.thisObject) session?.finish()
                     }
                 },
@@ -388,6 +379,9 @@ internal object ChargingMotion {
         private var appliedX = originalX
         private val clipping = IconClipping.acquire(icons, root.get())
         private val companions = ArrayList<CompanionView>()
+        private var speedsSearched = false
+        private val layoutListener = OnGlobalLayoutListener { invalidateSpeeds() }
+        private val observedTrees = listOfNotNull(icons.viewTreeObserver, root.get()?.viewTreeObserver).distinct()
         private val matrix = Matrix()
         private val area = RectF()
         private val position = IntArray(2)
@@ -420,12 +414,32 @@ internal object ChargingMotion {
         fun batteryAlpha(entering: Boolean, fraction: Float) =
             batteryHandoff.apply(entering, fraction)
 
-        fun start() {
-            initialIconsRight = screenBounds(icons).right
+        fun invalidateSpeeds() {
+            speedsSearched = false
+        }
+
+        private fun findSpeeds() {
+            if (speedsSearched) return
+            speedsSearched = true
+            val existing = companions.iterator()
+            while (existing.hasNext()) {
+                val companion = existing.next()
+                if (!companion.view.isAttachedToWindow) {
+                    companion.close()
+                    existing.remove()
+                }
+            }
+            if (companions.isNotEmpty()) return
             for (speed in observedSpeeds.snapshotElements()) addSpeed(speed)
             for (speed in NetworkSpeedTintAdapter.nativeContainers()) collectCompanions(speed)
             collectCompanions(icons.rootView)
             if (root.get() !== icons.rootView) collectCompanions(root.get())
+        }
+
+        fun start() {
+            initialIconsRight = screenBounds(icons).right
+            for (tree in observedTrees) if (tree.isAlive) tree.addOnGlobalLayoutListener(layoutListener)
+            findSpeeds()
             chip.viewTreeObserver.addOnPreDrawListener(this)
             chip.addOnAttachStateChangeListener(this)
             frames.postFrameCallback(this)
@@ -446,8 +460,7 @@ internal object ChargingMotion {
                 batteryHandoff.onFrame()
                 if (growing.width <= 0 || icons.width <= 0) return true
                 val expandedLeft = screenBounds(growing).left
-                // Remove only our local delta. Parent movement (including the privacy chip)
-                // remains in screen space, so simultaneous reservations do not add twice.
+                // 親の移動量は画面座標に残し、この演出による移動量だけを除いて二重計上を防ぐ。
                 val baselineRight = screenBounds(icons).right - (appliedX - originalX)
                 val batteryLeft = screenBounds(battery).left
                 targetShift =
@@ -458,15 +471,8 @@ internal object ChargingMotion {
                         gap,
                         growing.alpha * chip.alpha,
                     )
-                // The native speed view may become visible after the animator was prepared.
-                if (companions.isEmpty()) {
-                    for (speed in observedSpeeds.snapshotElements()) addSpeed(speed)
-                    for (speed in NetworkSpeedTintAdapter.nativeContainers()) collectCompanions(
-                        speed
-                    )
-                    collectCompanions(icons.rootView)
-                    if (root.get() !== icons.rootView) collectCompanions(root.get())
-                }
+                // 通信速度の表示がない場合も、階層が変わるまでは再探索しない。
+                findSpeeds()
                 speedViews = companions.size
             } catch (error: Throwable) {
                 fail(error)
@@ -540,7 +546,7 @@ internal object ChargingMotion {
         }
 
         private fun addSpeed(view: View) {
-            if (view.width <= 0 || view.height <= 0) return
+            if (!view.isAttachedToWindow || view.width <= 0 || view.height <= 0) return
             if (companions.any { contains(it.view, view) || contains(view, it.view) }) return
             val at = IntArray(2)
             view.getLocationOnScreen(at)
@@ -586,7 +592,7 @@ internal object ChargingMotion {
             }
         }
 
-        override fun onViewAttachedToWindow(v: View) {}
+        override fun onViewAttachedToWindow(v: View) = invalidateSpeeds()
 
         override fun onViewDetachedFromWindow(v: View) {
             finish()
@@ -600,6 +606,7 @@ internal object ChargingMotion {
             main.removeCallbacks(timeout)
             frames.removeFrameCallback(this)
             if (chip.viewTreeObserver.isAlive) chip.viewTreeObserver.removeOnPreDrawListener(this)
+            for (tree in observedTrees) if (tree.isAlive) tree.removeOnGlobalLayoutListener(layoutListener)
             chip.removeOnAttachStateChangeListener(this)
             if (abs(icons.translationX - appliedX) < 0.01f) icons.translationX = originalX
             for (companion in companions) companion.close()

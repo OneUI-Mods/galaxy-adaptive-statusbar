@@ -2,7 +2,7 @@
   {
     "id": "project",
     "title": "",
-    "version": "0.7.10",
+    "version": "0.7.61",
     "license": "MIT",
     "asset": "legal/PROJECT-MIT.txt"
   },
@@ -403,7 +403,7 @@
     "version": "23.5.26",
     "title": "FlatBuffers",
     "license": "Apache-2.0",
-    "asset": "legal/FLATBUFFERS-23.5.26.txt",
+    "asset": "legal/APACHE-2.0.txt",
     "notice": "https://github.com/google/flatbuffers/tree/v23.5.26\nCopyright belongs to the respective authors and contributors."
   },
   {
@@ -425,10 +425,10 @@
   {
     "id": "dev.ryuya.xposedkit:xposed-runtime-kit",
     "title": "xposed-runtime-kit",
-    "version": "0.2.1",
+    "version": "0.2.2",
     "license": "MIT",
     "asset": "legal/PROJECT-MIT.txt",
-    "notice": "https://github.com/Android-Mods-Tools/xposed-runtime-kit"
+    "notice": "Copyright (c) 2026 ryuya0124\nhttps://github.com/Android-Mods-Tools/xposed-runtime-kit"
   },
   {
     "id": "io.github.libxposed:interface",
@@ -465,10 +465,10 @@
   {
     "id": "org.jetbrains.kotlin:kotlin-stdlib",
     "title": "Kotlin · kotlin-stdlib",
-    "version": "2.4.21",
+    "version": "2.5.0",
     "license": "Apache 2.0 · BSD 3-Clause · Boost 1.0",
-    "asset": "legal/KOTLIN-2.4.21.txt",
-    "notice": "Kotlin standard library 2.4.21 — JetBrains and respective contributors. Derived-code attribution and license terms follow."
+    "asset": "legal/KOTLIN-2.5.0.txt",
+    "notice": "Kotlin standard library 2.5.0 — JetBrains and respective contributors. Derived-code attribution and license terms follow.\nhttps://github.com/JetBrains/kotlin/tree/v2.5.0/license"
   },
   {
     "id": "org.jetbrains.kotlinx:kotlinx-coroutines-android",
@@ -504,10 +504,10 @@
   },
   {
     "id": "org.luckypray:dexkit",
-    "version": "2.3.0",
+    "version": "2.3.1",
     "title": "DexKit",
     "license": "LGPL-3.0-or-later AND Apache-2.0",
-    "asset": "legal/DEXKIT-2.3.0.txt",
-    "notice": "https://github.com/LuckyPray/DexKit/tree/2.3.0\nCopyright belongs to the respective authors and contributors."
+    "asset": "legal/DEXKIT-2.3.1.txt",
+    "notice": "DexKit 2.3.1 — Copyright LuckyPray and contributors.\nhttps://github.com/LuckyPray/DexKit/tree/2.3.1"
   }
 ]

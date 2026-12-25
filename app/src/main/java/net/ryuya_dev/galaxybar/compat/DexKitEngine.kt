@@ -8,7 +8,7 @@ import org.luckypray.dexkit.DexKitBridge
 import org.luckypray.dexkit.result.ClassData
 import org.luckypray.dexkit.result.MethodData
 
-/** Semantic anchors plus shape and uniqueness; never select the first ambiguous result. */
+/** 意味上の手掛かりと型の両方を検証し、候補が一意の場合だけ採用する。 */
 object DexKitEngine {
     fun explore(apk: File, profile: JSONObject): Map<String, String?> {
         System.loadLibrary("dexkit")
@@ -70,9 +70,7 @@ object DexKitEngine {
                 output["C:$original"] = found?.name
             }
             if (!exact) {
-                // Descriptive, non-obfuscated classes can lack strings (especially interfaces).
-                // Retain their exact name only with at least two independently matching named
-                // method contracts. A name alone, or an obfuscated one, is never evidence.
+                // 文字列を持たないクラスは、安定した名前と独立した二つ以上のメソッド契約で確認する。
                 repeat(3) {
                     fun mappedType(type: String): String =
                         if (type.endsWith("[]")) mappedType(type.removeSuffix("[]")) + "[]"
@@ -109,8 +107,7 @@ object DexKitEngine {
                         }
                     }
                 }
-                // Inner state classes often have no strings. Resolve them only through an
-                // already proven owner and an independently stable superclass relationship.
+                // 内部状態クラスは検証済みの所有者と安定した親クラスの関係からのみ特定する。
                 repeat(3) {
                     for (i in 0 until seeds.length()) {
                         val seed = seeds.getJSONObject(i)
@@ -184,10 +181,7 @@ object DexKitEngine {
                     val key = method.getString("key")
                     val params = method.strings("params").map(::mapped)
                     val returns = mapped(method.getString("returns"))
-                    val oldName = method.getString("name")
-                    val anchors = method.strings("anchors")
-                    val invokes = method.strings("invokes")
-                    val ops = method.getString("ops")
+                    val rule = methodRule(method, exact || original in independentlyNamedOwners)
                     val candidates =
                         found
                             ?.methods
@@ -196,18 +190,12 @@ object DexKitEngine {
                                     candidate.returnTypeName == returns &&
                                     Modifier.isStatic(candidate.modifiers) ==
                                         method.getBoolean("static") &&
-                                    when {
-                                        exact || original in independentlyNamedOwners -> candidate.name == oldName
-                                        anchors.isNotEmpty() ->
-                                            candidate.usingStrings.containsAll(anchors)
-                                        stableName(oldName) -> candidate.name == oldName
-                                        ops.isNotEmpty() && invokes.isNotEmpty() ->
-                                            opcodeHash(candidate) == ops &&
-                                                candidate.invokes
-                                                    .map { it.descriptor }
-                                                    .containsAll(invokes)
-                                        else -> false
-                                    }
+                                    rule.matches(
+                                        candidate.name,
+                                        { candidate.usingStrings },
+                                        { opcodeHash(candidate) },
+                                        { candidate.invokes.map { it.descriptor } },
+                                    )
                             }
                             .orEmpty()
                     val candidate = candidates.singleOrNull()
@@ -223,12 +211,10 @@ object DexKitEngine {
                 for (j in 0 until fields.length()) {
                     val field = fields.getJSONObject(j)
                     val key = field.getString("key")
-                    val oldName = field.getString("name")
                     val type = mapped(field.getString("type"))
-                    val readers =
-                        field.strings("readers").mapNotNull { allMatched[it]?.descriptor }.toSet()
-                    val writers =
-                        field.strings("writers").mapNotNull { allMatched[it]?.descriptor }.toSet()
+                    val rule = fieldRule(field, exact || original in independentlyNamedOwners) {
+                        allMatched[it]?.descriptor
+                    }
                     val candidates =
                         found
                             ?.fields
@@ -236,17 +222,11 @@ object DexKitEngine {
                                 candidate.typeName == type &&
                                     Modifier.isStatic(candidate.modifiers) ==
                                         field.getBoolean("static") &&
-                                    if (exact || original in independentlyNamedOwners || stableName(oldName)) {
-                                        candidate.name == oldName
-                                    }
-                                    else
-                                        (readers.isNotEmpty() || writers.isNotEmpty()) &&
-                                            candidate.readers
-                                                .map { it.descriptor }
-                                                .containsAll(readers) &&
-                                            candidate.writers
-                                                .map { it.descriptor }
-                                                .containsAll(writers)
+                                    rule.matches(
+                                        candidate.name,
+                                        { candidate.readers.map { it.descriptor } },
+                                        { candidate.writers.map { it.descriptor } },
+                                    )
                             }
                             .orEmpty()
                     output[key] = candidates.singleOrNull()?.name
@@ -279,8 +259,65 @@ object DexKitEngine {
         }
     }
 
+    private val numberedName = Regex("[a-zA-Z]\\d+")
+
     private fun stableName(name: String): Boolean =
-        name.length >= 4 && name.any { it.isLowerCase() } && !name.matches(Regex("[a-zA-Z]\\d+"))
+        name.length >= 4 && name.any { it.isLowerCase() } && !numberedName.matches(name)
+
+    /** 名前や文字列で判定できる場合は、命令列と呼び出し先を展開しない。 */
+    internal class MethodRule(
+        val name: String? = null,
+        val anchors: List<String> = emptyList(),
+        val ops: String = "",
+        val invokes: List<String> = emptyList(),
+    ) {
+        inline fun matches(
+            actual: String,
+            strings: () -> Collection<String>,
+            opcodeHash: () -> String,
+            calls: () -> Collection<String>,
+        ): Boolean = when {
+            name != null -> name == actual
+            anchors.isNotEmpty() -> strings().containsAll(anchors)
+            ops.isNotEmpty() && invokes.isNotEmpty() -> opcodeHash() == ops && calls().containsAll(invokes)
+            else -> false
+        }
+    }
+
+    internal fun methodRule(method: JSONObject, exact: Boolean): MethodRule {
+        val name = method.getString("name")
+        if (exact) return MethodRule(name)
+        val anchors = method.strings("anchors")
+        if (anchors.isNotEmpty()) return MethodRule(anchors = anchors)
+        if (stableName(name)) return MethodRule(name)
+        val ops = method.getString("ops")
+        if (ops.isEmpty()) return MethodRule()
+        return MethodRule(ops = ops, invokes = method.strings("invokes"))
+    }
+
+    internal class FieldRule(
+        val name: String? = null,
+        val readers: Set<String> = emptySet(),
+        val writers: Set<String> = emptySet(),
+    ) {
+        inline fun matches(
+            actual: String,
+            reads: () -> Collection<String>,
+            writes: () -> Collection<String>,
+        ): Boolean = if (name != null) name == actual
+        else (readers.isNotEmpty() || writers.isNotEmpty()) &&
+            (readers.isEmpty() || reads().containsAll(readers)) &&
+            (writers.isEmpty() || writes().containsAll(writers))
+    }
+
+    internal fun fieldRule(field: JSONObject, exact: Boolean, descriptor: (String) -> String?): FieldRule {
+        val name = field.getString("name")
+        if (exact || stableName(name)) return FieldRule(name)
+        return FieldRule(
+            readers = field.strings("readers").mapNotNull(descriptor).toSet(),
+            writers = field.strings("writers").mapNotNull(descriptor).toSet(),
+        )
+    }
 
     fun opcodeHash(method: MethodData): String =
         if (method.opCodes.size < 8) ""

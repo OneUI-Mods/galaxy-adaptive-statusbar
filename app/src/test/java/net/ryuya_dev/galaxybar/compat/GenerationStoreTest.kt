@@ -72,6 +72,30 @@ class GenerationStoreTest {
     }
 
     @Test
+    fun providerDiscoveryBacksOffAndSignalsTerminalNativeFailure() = temporary { dir ->
+        val store = GenerationStore(dir)
+        val delays = mutableListOf<Long>()
+        var attempts = 0
+        val result = store.discover("native", { delays.add(it) }) {
+            attempts++
+            throw UnsatisfiedLinkError()
+        }
+        assertEquals(listOf(250L, 500L, 1000L), delays)
+        assertEquals(4, attempts)
+        assertEquals("failed", result.state)
+        assertEquals("native-unavailable", result.bindings["reason"])
+        assertFalse(GenerationStore.isRetryable(result))
+        assertNull(store.readExisting("native"))
+        val recovered = store.discover("native", { delays.add(it) }) {
+            if (++attempts == 5) throw LinkageError()
+            mapOf("binding" to "found")
+        }
+        assertEquals("ready", recovered.state)
+        assertEquals(6, attempts)
+        assertEquals(250L, delays.last())
+    }
+
+    @Test
     fun legacyNativeFailureRestartsAtFirstAttempt() = temporary { dir ->
         val store = GenerationStore(dir)
         val legacy = GenerationStore.Result("native-unavailable")

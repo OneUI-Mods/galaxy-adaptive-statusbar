@@ -38,7 +38,7 @@ import kotlin.math.abs
 import kotlin.math.log
 import kotlin.math.max
 
-/* Optional, View-only privacy reservation. Never changes Compose slots or native flow values. */
+/* ビューだけでプライバシー表示の幅を確保し、純正の状態や通知値は変更しない。 */
 object PrivacySlide {
     private const val BASE: String = "com.android.systemui.statusbar."
     private val main: Handler = Handler(Looper.getMainLooper())
@@ -53,8 +53,7 @@ object PrivacySlide {
     private var pending: Boolean = false
     private var replaying: Boolean = false
     private var crowdedFallback: Boolean = true
-    // Before the first native emission, the pending event must originate from a fully visible
-    // group.
+    // 純正の初回通知までは、完全に表示されたグループのイベントだけを受け付ける。
     @Volatile private var otherSamsungHide: Boolean = false
     @Volatile private var homeAllowed: Boolean = true
     @Volatile private var infoAllowed: Boolean = true
@@ -192,7 +191,7 @@ object PrivacySlide {
                         ?: (PrivacySlide.BASE + "pipeline.shared.domain.interactor.SamsungHomeStatusBarInteractor\$special\$\$inlined\$combine\$1\$3"),
                     loader,
                 )
-            // Verify every contract before registering any optional hook.
+            // 任意のフックを登録する前に全契約を確認する。
             scheduler!!.compatibleDeclaredMethod("onStatusEvent", event)
             controller!!.compatibleDeclaredMethod(
                 "prepareChipAnimation",
@@ -655,9 +654,12 @@ object PrivacySlide {
     @JvmStatic
     fun reset() {
         PrivacySlide.requestedEnabled = false
-        PrivacySlide.clearReservation()
-        PrivacySlide.installed = false
-        PrivacyDots.reset()
+        try {
+            PrivacySlide.clearReservation()
+        } finally {
+            PrivacySlide.installed = false
+            PrivacyDots.reset()
+        }
     }
 
     @JvmStatic
@@ -832,8 +834,7 @@ object PrivacySlide {
             exiting = true
             restoreEntrance()
             PrivacySlide.state = "leaving"
-            // Keep ownership across native chip removal. Releasing it at detach produces a jump
-            // when Samsung's persistent-dot window appears on a different frame.
+            // チップ消去とドット表示のフレームが異なる場合に備え、切断直後も予約を維持する。
             val from: Float = requestedShift
             exitAnimator = ValueAnimator.ofFloat(0f, 1f)
             exitAnimator!!.setDuration(PrivacySlideGeometry.ENTER_DURATION_MS)

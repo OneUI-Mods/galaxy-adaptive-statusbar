@@ -6,6 +6,8 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Test
 
 class StatusBarMotionTest {
@@ -17,6 +19,27 @@ class StatusBarMotionTest {
         assertThrows(SecurityException::class.java) {
             StatusBarMotion.resolveLauncherUid { throw SecurityException() }
         }
+    }
+
+    @Test
+    fun closingDisconnectsTheOwnerAndOnlyUnregistersItsOwnEndpoint() {
+        val provider = MotionEndpointRegistry<Any>()
+        val owner = Any()
+        val endpoint = MotionConnection(owner)
+        assertTrue(provider.register(endpoint))
+        assertFalse(provider.register(endpoint))
+        assertTrue(endpoint.deliver { assertSame(owner, it) })
+        assertTrue(endpoint.disconnect { assertTrue(provider.unregister(endpoint)) })
+        assertNull(provider.current())
+        assertFalse(endpoint.deliver { error("切断後の送信") })
+        assertFalse(endpoint.disconnect { error("二重解除") })
+
+        val old = MotionConnection(owner)
+        val replacement = MotionConnection(Any())
+        provider.register(old)
+        provider.register(replacement)
+        old.disconnect { assertFalse(provider.unregister(old)) }
+        assertSame(replacement, provider.current())
     }
 
     @Test

@@ -6,7 +6,7 @@ internal object DexKitConfig {
     val MODULE_VERSION
         get() = net.ryuya_dev.galaxybar.BuildConfig.VERSION_CODE
 
-    const val PROFILE_HASH = "a43f710c201a3bf06182ae3165e429cf078e41f8b62766fba38f1d59e1d870b8"
+    const val PROFILE_HASH = "0d44b4d21bfdece85987f13c2e625c6618eb2a4cea1467130cc1a909ad3001be"
     val FEATURE_PREFIXES = setOf<String>(
         "privacy-slide-v1",
         "charging-motion-v1",
