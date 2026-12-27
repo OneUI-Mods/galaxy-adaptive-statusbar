@@ -5,6 +5,25 @@ import org.junit.Test
 
 class CaptureSessionTest {
     @Test
+    fun idleStatusUsesTheCurrentIntervalAndPausesImmediately() {
+        val pacing = StatusPacing()
+        assertTrue(pacing.begin(0L, 0, null, minIntervalMs = 30_000L))
+        pacing.finish(0L, null, true)
+        for (now in listOf(2_000L, 10_000L, 29_999L)) {
+            assertFalse(pacing.begin(now, 0, null, minIntervalMs = 30_000L))
+        }
+        assertTrue(pacing.begin(30_000L, 0, null, minIntervalMs = 30_000L))
+        pacing.finish(30_000L, null, true)
+        assertFalse(pacing.begin(31_999L, 0, null, minIntervalMs = 2_000L))
+        assertFalse(pacing.begin(32_000L, 0, null, minIntervalMs = 30_000L))
+        assertTrue(pacing.begin(32_000L, 0, null, minIntervalMs = 2_000L))
+        pacing.finish(32_000L, null, true)
+        assertTrue(pacing.begin(32_001L, 1, "hidden", minIntervalMs = 30_000L))
+        pacing.finish(32_001L, "hidden", true)
+        assertFalse(pacing.begin(62_001L, 1, "hidden", minIntervalMs = 30_000L))
+    }
+
+    @Test
     fun pausedAtThirtyHertzPublishesOnceAndSleepsUntilAnEvent() {
         val pacing = StatusPacing()
         assertTrue(pacing.begin(0, 0, null))

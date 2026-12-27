@@ -50,13 +50,13 @@ internal class StatusPacing {
         deferredUntil = 0L
     }
 
-    fun begin(now: Long, generation: Int, pause: String?): Boolean {
+    fun begin(now: Long, generation: Int, pause: String?, minIntervalMs: Long = 2_000L): Boolean {
         if (pause == null) resume()
         if (inFlight == generation || now < retryAt) return false
         deferredUntil = 0L
         if (pause != null && pause == pausedState) return false
         // 稼働から休止への遷移だけは即時送信し、休止理由だけの変化は通常の周期にまとめる。
-        val next = lastSent?.plus(2_000L)
+        val next = lastSent?.plus(minIntervalMs.coerceAtLeast(0L))
         if ((pause == null || pausedState != null) && next != null && now < next) {
             if (pause != null) deferredUntil = next
             return false

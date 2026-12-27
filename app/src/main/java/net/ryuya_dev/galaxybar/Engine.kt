@@ -59,9 +59,10 @@ import kotlin.math.max
 import kotlin.math.min
 
 /* UIスレッドで座標を取得し、単一のワーカーでキャプチャと解析を行い、UIスレッドで配色する。 */
-class Engine(root: View, private val onDetached: (Engine) -> Unit) {
-    private val root: View
-    private val context: Context
+class Engine(private val root: View, private val onDetached: (Engine) -> Unit) {
+    private val context: Context = root.context
+    private val powerManager: PowerManager? = context.getSystemService(PowerManager::class.java)
+    private val keyguardManager: KeyguardManager? = context.getSystemService(KeyguardManager::class.java)
     private val motion: StatusBarMotion
     private val main: Handler = Handler(Looper.getMainLooper())
     private val wakeups =
@@ -76,6 +77,8 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
 
     @Volatile private var displayAvailability: DisplayAvailability? = null
     @Volatile private var displayGeneration = 0
+    @Volatile private var lastDisplayVerifiedAtMs = 0L
+    @Volatile private var lastDisplayVerifiedGeneration = -1
     private var displayCheckPending = false
     private val settingsObserver: ContentObserver =
         object : ContentObserver(main) {
@@ -119,6 +122,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             override fun onReceive(ignored: Context?, intent: Intent) {
                 if (closed) return
                 displayGeneration++
+                resetIdleCadence()
                 if (Intent.ACTION_SCREEN_OFF == intent.getAction()) {
                     displayAvailability = DisplayAvailability(false, false)
                     motion.cancel("screen off")
@@ -153,6 +157,10 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
     // キャプチャ用ワーカーだけが使用し、解析世代の変更時にリセットする。
     private val automaticStates = HashMap<String, AutomaticColorGrouping.State>()
     private val automaticPartColors = HashMap<String, Int>()
+    private var lastAppliedTargetsSignature = 0
+    private var lastAppliedCrop: Rect? = null
+    private var lastAppliedAnalysisEpoch = -1
+    private var lastAppliedSummary = ""
     private val fades: MutableMap<String?, ColorFade?> = HashMap<String?, ColorFade?>()
     private val choreographer: Choreographer? = Choreographer.getInstance()
     private val fadeFrame: FrameCallback = FrameCallback { ignored: Long ->
@@ -190,7 +198,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         true
     }
     private val visibilityListener = ViewTreeObserver.OnWindowVisibilityChangeListener {
-        if (!closed) wakeups.request()
+        resetIdleCadence(requestWakeup = true)
     }
     private val rootListener = object : View.OnAttachStateChangeListener {
         override fun onViewAttachedToWindow(view: View) = Unit
@@ -226,6 +234,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
     private data class AutoPlan(
         val targets: MutableList<Target?>,
         val colors: Map<String, Int>,
+        val settled: Boolean = true,
     )
 
     @JvmRecord
@@ -269,10 +278,8 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
     }
 
     init {
-        this.root = root
         PrivacySlide.attach(root)
         ChargingMotion.attach(root)
-        context = root.getContext()
         motion =
             StatusBarMotion(
                 root,
@@ -287,9 +294,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                         fades.clear()
                         paletteEpoch++
                     }
-                    if (!closed) {
-                        wakeups.request()
-                    }
+                    resetIdleCadence(requestWakeup = true)
                 },
                 worker,
             )
@@ -317,6 +322,20 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         wakeups.request()
     }
 
+    // ワーカーの加算とメインスレッドのリセットが競合して減速に戻るのを防ぐ。
+    @Synchronized
+    private fun resetIdleCadence(requestWakeup: Boolean = false) {
+        unchangedFrames = 0
+        if (requestWakeup && !closed) wakeups.request()
+    }
+
+    @Synchronized
+    private fun updateIdleCadence(sameFrame: Boolean): Int {
+        val prevUnchanged = unchangedFrames
+        unchangedFrames = CaptureIntervalPolicy.nextUnchangedFrames(prevUnchanged, sameFrame)
+        return prevUnchanged
+    }
+
     private fun tick() {
         if (closed) return
         val availability = displayAvailability
@@ -325,19 +344,18 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             return
         }
         val asleep = !availability.canSample
-        var hz = config.getInt("hz", 10)
-        if (hz != 5 && hz != 10 && hz != 15 && hz != 30) hz = 10
-        if (availability.powerSave || unchangedFrames >= 20 || protectedContent) hz = 5
-        val requestedIntervalMs = max(33, 1000 / hz).toLong()
         if (busy) {
             wakeups.awaitWorker()
             return
         }
+        val moving = motion.active()
+        val requestedIntervalMs = CaptureIntervalPolicy.intervalMs(
+            config.getInt("hz", 10), unchangedFrames, moving, availability.powerSave, protectedContent,
+        )
         try {
             val now = SystemClock.elapsedRealtime()
             val enabled = config.getBoolean("enabled")
             val crop = Rect()
-            val moving = motion.active()
             val source = motion.colorSource()
             val sampleWindow: Boolean = moving && source == MotionPalette.Source.WINDOW
             var visible: Boolean =
@@ -431,7 +449,8 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             val paletteGeneration = paletteEpoch
             val display = if (allowed) checkNotNull(currentDisplay).displayId else 0
             val rotation = if (allowed) checkNotNull(currentDisplay).rotation else 0
-            val settings = Bundle(config)
+            // 設定は変更のたびに差し替えるため、この処理中は同じ内容を参照できる。
+            val settings = config
             val revision = configRevision
             busy = true
             worker.execute {
@@ -542,7 +561,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             enabled && fresh.getBoolean("motion", true) && !stopped && !protectedContent,
         )
         updateRenderState()
-        wakeups.request()
+        resetIdleCadence(requestWakeup = true)
     }
 
     private fun suspendColors(deferRelease: Boolean = true) {
@@ -582,8 +601,14 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
     }
 
     private fun canSampleDisplay(power: PowerManager?): Boolean =
-        power?.isInteractive == true &&
-            context.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == false
+        power?.isInteractive == true && keyguardManager?.isKeyguardLocked == false
+
+    private fun verifyDisplay(generation: Int, now: Long): Boolean {
+        if (!canSampleDisplay(powerManager)) return false
+        lastDisplayVerifiedAtMs = now
+        lastDisplayVerifiedGeneration = generation
+        return true
+    }
 
     private fun checkDisplayAvailability() {
         if (closed || displayCheckPending) return
@@ -591,9 +616,8 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         val generation = displayGeneration
         worker.execute {
             val next = runCatching {
-                val power = context.getSystemService(PowerManager::class.java)
-                val canSample = canSampleDisplay(power)
-                DisplayAvailability(canSample, canSample && power?.isPowerSaveMode == true)
+                val canSample = verifyDisplay(generation, SystemClock.elapsedRealtime())
+                DisplayAvailability(canSample, canSample && powerManager?.isPowerSaveMode == true)
             }.getOrDefault(DisplayAvailability(false, false))
             main.post {
                 displayCheckPending = false
@@ -604,7 +628,10 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                 }
                 val previous = displayAvailability
                 displayAvailability = next
-                if (next != previous) wakeups.request()
+                if (next != previous) {
+                    if (next.canSample) resetIdleCadence()
+                    wakeups.request()
+                }
             }
         }
     }
@@ -633,12 +660,13 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             if (!configurationLoaded && now - lastConfig > 750) {
                 refreshConfig(revision)
             }
-            // 予約時の状態だけに頼らず、キャプチャや配色の受け渡しの直前に
-            // ワーカー側でも電源とロック状態を確認する。
+            // 画面状態の通知で世代が変わったときと、前回の確認から3秒経過したときに再確認する。
             val displayCheckGeneration = displayGeneration
             val shouldCheckDisplay = (run || holdCapture) && displayAvailability?.canSample == true
+            val needsDisplayVerify = lastDisplayVerifiedGeneration != displayCheckGeneration ||
+                now - lastDisplayVerifiedAtMs >= 3_000L
             val canUseDisplay = shouldCheckDisplay &&
-                canSampleDisplay(context.getSystemService(PowerManager::class.java))
+                (!needsDisplayVerify || verifyDisplay(displayCheckGeneration, now))
             if (shouldCheckDisplay && !canUseDisplay) {
                 run = false
                 holdCapture = false
@@ -660,16 +688,18 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             holdCapture = holdCapture && canUseDisplay
             if (run && targets.isNotEmpty()) {
                 if (analysisEpoch != paletteGeneration) {
+                    lastAppliedAnalysisEpoch = -1
                     previous.clear()
                     automaticStates.clear()
                     automaticPartColors.clear()
                     analysisEpoch = paletteGeneration
                 }
                 if (capturedRotation != rotation) {
+                    lastAppliedAnalysisEpoch = -1
                     if (capture != null) capture!!.close()
                     capture = null
                     capturedRotation = rotation
-                    unchangedFrames = 0
+                    resetIdleCadence()
                     previous.clear()
                 }
                 if (capture == null) capture = LayerCapture()
@@ -704,12 +734,40 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                         bmp!!.getHeight(),
                     )
                     val hash = framePixels.contentHashCode()
-                    unchangedFrames = if (hash == frameHash) unchangedFrames + 1 else 0
+                    val sameFrame = framePixels.isNotEmpty() && hash == frameHash
+                    val prevUnchanged = updateIdleCadence(sameFrame)
                     frameHash = hash
-                    val plan = automaticPlan(targets, bmp.width, bmp.height, crop, settings, now)
                     val frameWidth = bmp.width
                     val frameHeight = bmp.height
                     val debug = settings.getBoolean("debug")
+                    val cacheable = !moving && !debug && !protectedContent
+                    val currentTargetsSignature = if (cacheable) targetsSignature(targets) else 0
+
+                    // 適用できなかったフレームは静止回数に含めず、次回は必ず解析する。
+                    fun finishFrame(elapsed: Double, summary: String): Boolean {
+                        if (!canApplyFrame(moving, crop, rotation, displayCheckGeneration)) {
+                            discardFrame()
+                            return false
+                        }
+                        lastMs = elapsed
+                        frames++
+                        session.resetErrors()
+                        state = summary
+                        return true
+                    }
+
+                    if (sameFrame && prevUnchanged >= 1 && cacheable &&
+                        previous.isNotEmpty() && lastAppliedAnalysisEpoch == paletteGeneration &&
+                        lastAppliedCrop == crop && lastAppliedTargetsSignature == currentTargetsSignature
+                    ) {
+                        val elapsed = (SystemClock.elapsedRealtimeNanos() - start) / 1e6
+                        val summary = lastAppliedSummary
+                        complete = { finishFrame(elapsed, summary) }
+                        return
+                    }
+
+                    lastAppliedAnalysisEpoch = -1
+                    val plan = automaticPlan(targets, frameWidth, frameHeight, crop, settings, now)
                     val algorithm = settings.getString("algorithm", "robust")
                     val hysteresis = settings.getDouble("hysteresis", .15)
                     val fixed = settings.getBoolean("fixed")
@@ -789,26 +847,27 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                         Hooks.log("GalaxyBar: $summary ms=$elapsed\n$details")
                         lastDebug = now
                     }
+                    // 次の処理はメインスレッドで適用または破棄が完了してから開始する。
+                    if (cacheable && plan.settled) {
+                        lastAppliedTargetsSignature = currentTargetsSignature
+                        lastAppliedCrop = crop
+                        lastAppliedAnalysisEpoch = paletteGeneration
+                        lastAppliedSummary = summary
+                    }
+                    val leavingIdle = !moving && !sameFrame &&
+                        CaptureIntervalPolicy.shouldWakeOnIdleSystemTintChange(prevUnchanged)
                     complete = {
-                        val current = Rect()
-                        if (config.getBoolean("enabled") && !stopped &&
-                            ((moving && motion.active()) ||
-                                (!moving && !motion.active() && root.windowVisibility == View.VISIBLE &&
-                                    root.isShown && root.alpha > 0f && root.getGlobalVisibleRect(current) && current == crop)) &&
-                            root.display?.rotation == rotation &&
-                            canSampleDisplay(context.getSystemService(PowerManager::class.java))
-                        ) {
+                        if (finishFrame(elapsed, summary)) {
                             previous.clear()
                             previous.putAll(nextPrevious)
-                            lastMs = elapsed
-                            frames++
-                            session.resetErrors()
-                            state = summary
-                            if (protectedContent) {
+                            val wasProtected = protectedContent
+                            if (wasProtected) {
                                 protectedContent = false
                                 motion.configure(config.getBoolean("motion", true))
                             }
                             transition(activeTargets, colors, percentageColors, crop, generation, rotation)
+                            // 変化を検出した直後に、取得前の長い予約間隔を持ち越さない。
+                            if (wasProtected || leavingIdle) wakeups.request()
                         }
                     }
                 } finally {
@@ -825,6 +884,8 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             }
             if (!run && !holdCapture) releaseCapture()
         } catch (error: Throwable) {
+            lastAppliedAnalysisEpoch = -1
+            resetIdleCadence()
             complete = {
                 when (error) {
                     is LayerCapture.ProtectedContentException -> {
@@ -839,7 +900,6 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                     }
                     is BackgroundSamples.Unavailable -> {
                         session.resetErrors()
-                        unchangedFrames = 0
                         state = "Waiting for an opaque background; standard status bar"
                         restore("background not yet opaque")
                     }
@@ -858,7 +918,10 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             main.post {
                 busy = false
                 wakeups.workerFinished()
-                if (!session.current(generation)) return@post
+                if (!session.current(generation)) {
+                    discardFrame()
+                    return@post
+                }
                 try {
                     complete()
                 } catch (error: Throwable) {
@@ -869,6 +932,19 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         }
     }
 
+    /** メインスレッドで破棄した解析結果を、次のキャプチャより先にワーカーで無効化する。 */
+    private fun discardFrame() {
+        resetIdleCadence()
+        if (!closed) worker.execute { lastAppliedAnalysisEpoch = -1 }
+    }
+
+    private fun canApplyFrame(moving: Boolean, crop: Rect, rotation: Int, displayCheckGeneration: Int): Boolean =
+        config.getBoolean("enabled") && !stopped &&
+            displayAvailability?.canSample == true && displayGeneration == displayCheckGeneration &&
+            root.display?.rotation == rotation && moving == motion.active() &&
+            (moving || (root.windowVisibility == View.VISIBLE && root.isShown && root.alpha > 0f &&
+                root.getGlobalVisibleRect(visibleBounds) && visibleBounds == crop))
+
     /** 診断の送信はキャプチャの失敗回数や停止判定に影響させない。 */
     private fun publishStatus(generation: Int, paused: Boolean) {
         if (!session.current(generation)) return
@@ -878,7 +954,10 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             retryStatus?.let { main.removeCallbacks(it) }
             retryStatus = null
         }
-        if (!session.status.begin(now, generation, pause)) {
+        val minIntervalMs = CaptureIntervalPolicy.statusMinIntervalMs(
+            unchangedFrames, motion.active(), paused, config.getBoolean("debug"),
+        )
+        if (!session.status.begin(now, generation, pause, minIntervalMs)) {
             scheduleStatusRetry(generation, paused, now)
             return
         }
@@ -1118,6 +1197,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
             return AutoPlan(targets, emptyMap())
         val selected = ArrayList<Target?>()
         val palette = HashMap<String, Int>()
+        var settled = true
         val groups =
             targets.filterNotNull().filter { it.autoPart != null }.groupBy { it.autoPart!!.key }
         val emitted = HashSet<String>()
@@ -1145,6 +1225,8 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                 automaticStates
                     .getOrPut(part.key) { AutomaticColorGrouping.State() }
                     .select(analysis, now)
+            // 分割・結合の待ち時間中は、同じ背景でも次の判定が必要になる。
+            if (split != analysis.preferCharacters) settled = false
             if (split) {
                 val characterColors = analysis.characterPhaseColors()
                 for ((i, glyph) in glyphs.withIndex()) {
@@ -1165,7 +1247,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         }
         automaticStates.keys.retainAll(emitted)
         automaticPartColors.keys.retainAll(emitted)
-        return AutoPlan(selected, palette)
+        return AutoPlan(selected, palette, settled)
     }
 
     private fun area(view: View, result: Rect): Boolean {
@@ -1236,12 +1318,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
                         !root.getGlobalVisibleRect(fadeGeometry) ||
                         (fadeGeometry != fadeCrop))) ||
                 root.display?.rotation != fadeRotation ||
-                (context
-                    .getSystemService<PowerManager?>(PowerManager::class.java)
-                    ?.isInteractive() != true) ||
-                (context
-                    .getSystemService<KeyguardManager?>(KeyguardManager::class.java)
-                    ?.isKeyguardLocked() != false)
+                displayAvailability?.canSample != true
         ) {
             restore("fade state invalid")
             return
@@ -1474,7 +1551,10 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         if (
             !applying && Looper.myLooper() == Looper.getMainLooper() && originals.containsKey(view)
         ) {
-            originals.put(view, filter)
+            val previousOriginal = originals.put(view, filter)
+            if (filter != previousOriginal && CaptureIntervalPolicy.shouldWakeOnIdleSystemTintChange(unchangedFrames)) {
+                resetIdleCadence(requestWakeup = true)
+            }
             val color = appliedColors.get(view)
             if (color != null) return PorterDuffColorFilter(color, Mode.SRC_IN)
         }
@@ -1485,6 +1565,9 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         if (
             !applying && Looper.myLooper() == Looper.getMainLooper() && originals.containsKey(view)
         ) {
+            if (CaptureIntervalPolicy.shouldWakeOnIdleSystemTintChange(unchangedFrames)) {
+                resetIdleCadence(requestWakeup = true)
+            }
             val color = appliedColors.get(view)
             if (color == null) return
             applying = true
@@ -1498,6 +1581,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
 
     private fun fail(t: Throwable, generation: Int = epoch) {
         if (!session.recordFailure(generation)) return
+        discardFrame()
         restore("error: " + t.javaClass.getSimpleName())
         lastError = t.toString()
         state = "Capture unavailable; standard colors restored"
@@ -1527,7 +1611,7 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
         ) {
             waitingForVisibility = false
             watchPosition(false)
-            wakeups.request()
+            resetIdleCadence(requestWakeup = true)
         }
     }
 
@@ -1536,10 +1620,12 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
     }
 
     private fun releaseCapture() {
+        lastAppliedAnalysisEpoch = -1
+        lastAppliedCrop = null
+        resetIdleCadence()
         if (capture != null) capture!!.close()
         capture = null
         framePixels = IntArray(0)
-        unchangedFrames = 0
     }
 
     internal fun readyForHotReload() =
@@ -1574,6 +1660,24 @@ class Engine(root: View, private val onDetached: (Engine) -> Unit) {
 
     companion object {
         private const val PAUSED = "Paused: screen off/locked, status bar hidden, or unsupported display/rotation"
+
+        /** 画面上の順序と領域に加え、文字範囲や電池残量による配色の変化も区別する。 */
+        private fun targetsSignature(targets: List<Target?>): Int {
+            var hash = targets.size
+            for (target in targets) {
+                if (target == null) continue
+                hash = 31 * hash + target.key.hashCode()
+                hash = 31 * hash + target.area.hashCode()
+                hash = 31 * hash + target.start
+                hash = 31 * hash + target.end
+                hash = 31 * hash + target.text.hashCode()
+                hash = 31 * hash + target.dateAndTime.hashCode()
+                hash = 31 * hash + target.autoPart.hashCode()
+                hash = 31 * hash + target.nativeBattery.hashCode()
+                hash = 31 * hash + target.battery.hashCode()
+            }
+            return hash
+        }
 
         @JvmStatic
         private fun samples(
