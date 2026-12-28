@@ -469,9 +469,28 @@ class MainActivity : AppCompatActivity() {
         }
         ui.note(settings, R.string.start_on_boot_detail)
         ui.divider(settings)
-        val tags = listOf("", "ja", "en", "es", "ko", "zh-Hans")
-        val names = listOf(getString(R.string.system_default), "日本語", "English", "Español", "한국어", "简体中文")
-        val current = AppCompatDelegate.getApplicationLocales().toLanguageTags()
+        val tags = listOf("", "ja", "en", "ko", "zh-Hans", "zh-Hant", "ru", "pt-BR", "id", "tr", "es")
+        val names = listOf(
+            getString(R.string.system_default),
+            "日本語",
+            "English",
+            "한국어",
+            "简体中文",
+            "繁體中文",
+            "Русский",
+            "Português (Brasil)",
+            "Bahasa Indonesia",
+            "Türkçe",
+            "Español",
+        )
+        // Android の旧インドネシア語コード "in" や中国語地域タグも正規化して一致させる
+        val rawTag = AppCompatDelegate.getApplicationLocales().toLanguageTags().substringBefore(',').trim()
+        val current = when {
+            rawTag == "in" || rawTag.startsWith("in-") || rawTag.startsWith("id-") -> "id"
+            rawTag == "zh-CN" || rawTag == "zh-SG" -> "zh-Hans"
+            rawTag == "zh-TW" || rawTag == "zh-HK" || rawTag == "zh-MO" -> "zh-Hant"
+            else -> rawTag
+        }
         ui.dropdown(settings, R.string.language, names, tags.indexOf(current).coerceAtLeast(0)) { index ->
             AppCompatDelegate.setApplicationLocales(LocaleListCompat.forLanguageTags(tags[index]))
         }

@@ -13,8 +13,8 @@ android {
         applicationId 'net.ryuya_dev.galaxybar'
         minSdk 35
         targetSdk 37
-        versionCode 110
-        versionName '0.7.63'
+        versionCode 111
+        versionName '0.7.64'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
         ndk {
             // Galaxy 実機は 64bit arm64-v8a 専用のため不要 ABI（libdexkit 等）を除外して APK を軽量化
@@ -24,7 +24,7 @@ android {
 
     androidResources {
         // 自アプリの翻訳ロケールのみを保持し、Material / AndroidX の未使用ロケールを除外
-        localeFilters += ['en', 'ja', 'es', 'ko', 'b+zh+Hans']
+        localeFilters += ['en', 'ja', 'ko', 'b+zh+Hans', 'b+zh+Hant', 'ru', 'pt-rBR', 'in', 'tr', 'es']
     }
 
     dependenciesInfo {
