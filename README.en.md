@@ -1,16 +1,16 @@
 # Galaxy Adaptive Bar
 
-[日本語](README.md) · [English](README.en.md)
+[日本語](README.md) · **English** · [한국어](docs/README.ko.md) · [简体中文](docs/README.zh-CN.md) · [繁體中文](docs/README.zh-TW.md) · [Русский](docs/README.ru.md) · [Português (Brasil)](docs/README.pt-BR.md) · [Bahasa Indonesia](docs/README.id.md) · [Türkçe](docs/README.tr.md) · [Español](docs/README.es.md)
 
 Galaxy Adaptive Bar is a Vector module that switches Galaxy status bar text and icons between black and white to keep them readable against changing backgrounds.
 
-The redesigned settings screens keep all existing features and use a consistent Material 3 layout and color scheme. On Android 16 and later, you can find settings in the Colors, Display & motion, Status, and About tabs.
+The redesigned settings screens keep all existing features and use a consistent Material 3 layout and color scheme. On Android 16 and later, you can find settings in the **Colors**, **Display & motion**, **Status**, and **About** tabs.
 
 **Turn off “Enable Galaxy Adaptive Bar” at the top of any tab to restore the stock status bar.** Your choices are saved. Turn it back on to edit **Colors** and **Display & motion** again.
 
 ## Requirements
 
-**v0.7.59 (versionCode 106)** requires Android 15 (minSdk 35) or later and targets Android 17 (targetSdk 37). You need a rooted 64-bit Galaxy device (`arm64-v8a`) and a version of Vector that supports libxposed API 102.
+Galaxy Adaptive Bar requires Android 15 (`minSdk 35`) or later and targets Android 17 (`targetSdk 37`). You need a rooted 64-bit Galaxy device (`arm64-v8a`) and a version of Vector that supports libxposed API 102.
 
 | System | Available features |
 | --- | --- |
@@ -39,7 +39,7 @@ On Android 16 and later, tap the preview to open test backgrounds. Try a white, 
 
 Under **Items to color**, select the date and time, notification icons, network and status icons, or battery and percentage independently. The notification overflow dot follows the notification icon setting. The percentage and charging symbol adapt to both the background and the battery fill for better contrast.
 
-Open **Advanced settings** to change the fade duration, maximum update rate, background analysis, and flicker reduction. The current values stay visible when you close the section. The experimental 30 Hz option increases system load and power use. Background sampling pauses when the screen is off or locked. Static backgrounds and power saving mode limit updates to 5 Hz. Updates may slow further under heavy load.
+Open **Advanced settings** to change the fade duration, maximum update rate, background analysis, and flicker reduction. The current values stay visible when you close the section. The experimental 30 Hz option increases system load and power use. Background sampling pauses when the screen is off or locked, skipping unnecessary idle IPC and unchanged-frame reprocessing. On static backgrounds, during power saving mode, or over protected content, the capture interval scales back progressively (up to 2 seconds) to save battery, and updates may slow further under heavy load.
 
 ## Display & motion
 
@@ -76,15 +76,15 @@ If the master switch is unavailable and shows a crash protection warning, resolv
 
 ### Compatibility and resource use
 
-To handle differences between versions of SystemUI and One UI Home, Galaxy Adaptive Bar uses DexKit 2.3.0 to identify the required classes and methods dynamically. The module immediately detaches from auxiliary processes it does not target.
+To handle differences between versions of SystemUI and One UI Home, Galaxy Adaptive Bar uses DexKit to identify required classes and methods dynamically, along with shared runtime utilities (`xposed-runtime-kit`) for crash protection and deoptimization. The module immediately detaches from auxiliary processes it does not target.
 
-The release APK supports only `arm64-v8a`. To reduce APK size and DEX memory use, the build uses R8 to shrink code and resources, keeps language resources for the five supported languages, and excludes unnecessary metadata.
+The release APK supports only `arm64-v8a`. To reduce APK size and DEX memory use, the build uses R8 to shrink code and resources, keeps language resources for the 10 supported languages, and excludes unnecessary metadata.
 
 ## About
 
 ### App settings
 
-- **App language** can follow the system default or use one of five languages — Japanese, English, Spanish, Korean, or Simplified Chinese.
+- **App language** can follow the system default or use any of the 10 supported languages.
 - **Theme** offers Auto, Light, and Dark. Auto follows your device settings.
 - **Material You** is on by default on supported devices and applies dynamic colors from your wallpaper to the settings screens. The app uses the default blue theme when this option is off or your device does not support it.
 - **Start automatically after device boot** is on by default and prepares your saved settings after the first unlock following a restart. If you turn it off, your settings still apply when a supported app opens. Your master switch, permissions, and lock screen restrictions stay the same.
@@ -92,6 +92,14 @@ The release APK supports only `arm64-v8a`. To reduce APK size and DEX memory use
 ### Licenses
 
 Open **About → Licenses** to view the app’s [MIT license](LICENSE) and open-source libraries together in one full-screen view. Search the list by name, ID, license name, or version, then open an entry to copy the license text or copyright notices.
+
+## Supported languages
+
+The app UI and settings screens support 10 languages:
+
+- 日本語 / English / 한국어 / 简体中文 / 繁體中文 / Русский / Português (Brasil) / Bahasa Indonesia / Türkçe / Español
+
+You can switch languages directly from the in-app picker under **About → App language**, as well as through Android 13+ per-app language settings (**Settings → Apps → Galaxy Adaptive Bar → Language**).
 
 ## Limitations and support
 
