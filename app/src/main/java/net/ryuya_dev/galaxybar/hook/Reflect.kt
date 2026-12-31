@@ -14,7 +14,7 @@ import java.util.Collections
 import java.util.WeakHashMap
 import java.util.concurrent.ConcurrentHashMap
 
-/** Cached reflection with the same overload ranking and exception boundary as the Java adapter. */
+/** リフレクションの結果をキャッシュし、オーバーロードの優先順位と例外処理は Java 版に合わせる。 */
 object Reflect {
     private data class FieldKey(val owner: Class<*>, val name: String)
 
@@ -52,18 +52,24 @@ object Reflect {
                 if (parameter is Class<*>) parameter
                 else findClass(parameter as String, owner.classLoader)
             }
+        val method = findMethodOrNull(owner, name, *types)
+            ?: error("Method not found: ${owner.name}.$name${types.contentToString()}")
+        return Hooks.hook(method, callback)
+    }
+
+    internal fun findMethodOrNull(
+        owner: Class<*>,
+        name: String,
+        vararg types: Class<*>,
+    ): Method? {
         var type: Class<*>? = owner
         while (type != null) {
             try {
-                val method = type.compatibleDeclaredMethod(name, *types)
-                method.isAccessible = true
-                return Hooks.hook(method, callback)
+                return type.compatibleDeclaredMethod(name, *types).apply { isAccessible = true }
             } catch (_: NoSuchMethodException) {}
             type = type.superclass
         }
-        throw IllegalStateException(
-            "Method not found: ${owner.name}.$name${types.contentToString()}"
-        )
+        return null
     }
 
     internal fun field(target: Any, name: String): Field {

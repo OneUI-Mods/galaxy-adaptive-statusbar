@@ -33,6 +33,7 @@ import net.ryuya_dev.galaxybar.hook.HookCallback.Unhook
 import net.ryuya_dev.galaxybar.hook.Hooks
 import net.ryuya_dev.galaxybar.hook.Reflect
 import java.lang.reflect.Field
+import java.lang.reflect.Modifier
 import java.util.ArrayList
 import java.util.WeakHashMap
 import java.util.concurrent.ExecutorService
@@ -442,15 +443,7 @@ class LauncherMotion(
                     }
                 }
             }
-        hooks.add(
-            Reflect.findAndHookMethod(
-                player,
-                "catch",
-                RectF::class.java,
-                Boolean::class.javaPrimitiveType,
-                gesture,
-            ),
-        )
+        hooks.add(hookPlayerCatch(player, gesture))
         hooks.add(
             Reflect.findAndHookMethod(
                 player,
@@ -693,5 +686,18 @@ class LauncherMotion(
     companion object {
         private const val PLAYER: String = "com.honeyspace.transition.anim.floating.PlayerImpl"
         private const val HEARTBEAT_MS = 75L
+
+        internal fun hookPlayerCatch(player: Class<*>, gesture: HookCallback): Unhook {
+            fun find(vararg types: Class<*>) =
+                Reflect.findMethodOrNull(player, "catch", *types)?.takeIf {
+                    !Modifier.isStatic(it.modifiers) && it.returnType == Void.TYPE
+                }
+
+            // 従来の2引数版を優先し、タブレットの1引数版でも同じジェスチャーを監視する。
+            val method = find(RectF::class.java, Boolean::class.javaPrimitiveType!!)
+                ?: find(RectF::class.java)
+                ?: error("Method not found: ${player.name}.catch(RectF, boolean) or catch(RectF)")
+            return Hooks.hook(method, gesture)
+        }
     }
 }
