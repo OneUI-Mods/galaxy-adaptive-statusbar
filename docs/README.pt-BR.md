@@ -110,3 +110,9 @@ Relate problemas em [Issues](https://github.com/OneUI-Mods/galaxy-adaptive-statu
 Galaxy Adaptive Bar não é um aplicativo oficial da Samsung.
 
 [Catálogo de apps OneUI Mods](https://github.com/OneUI-Mods)
+
+## Apoie o desenvolvimento
+
+Se este projeto é útil para você, considere apoiar meu trabalho pelo [GitHub Sponsors](https://github.com/sponsors/ryuya0124).
+
+[![Apoie o desenvolvimento](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)

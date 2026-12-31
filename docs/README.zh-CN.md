@@ -110,3 +110,9 @@ Android 17 中的**充电动画期间显示状态栏**默认开启。原生充�
 Galaxy Adaptive Bar 并非 Samsung 官方应用。
 
 [OneUI Mods 应用目录](https://github.com/OneUI-Mods)
+
+## 支持开发
+
+如果这个项目对你有帮助，欢迎通过 [GitHub Sponsors](https://github.com/sponsors/ryuya0124) 支持我的开发工作。
+
+[![支持开发](https://img.shields.io/badge/Sponsor-EA4AAA?style=for-the-badge&logo=githubsponsors&logoColor=white)](https://github.com/sponsors/ryuya0124)
